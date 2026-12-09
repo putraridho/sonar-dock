@@ -7,7 +7,7 @@ import type { Mode } from '../theme/palette'
 import { CellGrid } from './cells'
 import { DotCanvas } from './dots'
 
-export type Activity = 'idle' | 'thinking' | 'tool' | 'responding'
+export type Activity = 'idle' | 'thinking' | 'tool' | 'responding' | 'waiting'
 
 // A state the core was in from `at` on, in the same clock as drawCore's `now`.
 export type CoreSpan = { at: number; activity: Activity; kind: string }
@@ -36,6 +36,8 @@ const WAVES: Readonly<Record<Activity, (u: number, n: number) => number>> = {
     const burst = wrap(u, 70)
     return 0.04 * Math.sin(u * 0.3) + Math.exp(-(burst * burst) / 10) * Math.sin(u * 0.9) * 1.1
   },
+  // A beacon: a square wave, held high, then low, calling for the person.
+  waiting: u => Math.tanh(3 * Math.sin(u * 0.08)) * 0.85,
   // A slow heartbeat.
   idle: (u, n) => {
     const d = wrap(u, 160) / (n * 0.035)
@@ -55,7 +57,7 @@ export function drawCore(
   history: readonly CoreSpan[] = [],
 ): Uint32Array {
   const P = THEMES[mode]
-  const colorOf = (a: Activity, k: string) => (a === 'tool' ? toolColor(P, k) : a === 'idle' ? P.accent : P.claude)
+  const colorOf = (a: Activity, k: string) => (a === 'tool' ? toolColor(P, k) : a === 'idle' ? P.accent : a === 'waiting' ? P.amber : P.claude)
   const room = Math.max(8, columns - Math.max(label.length, note.length) - 3)
   const dots = new DotCanvas(room, CORE_ROWS)
   const W = dots.width
@@ -86,7 +88,9 @@ export function drawCore(
     best < 0.2 ? mix(P.screen, P.grid, 0.7) : mix(P.screen, hue[column * 2 + 1]!, P.floor + (1 - P.floor) * best),
     cells.fill,
   ])
-  cells.write(room + 3, 0, label, colorOf(activity, kind))
+  // The call for the person pulses toward white; the rest of the labels hold still.
+  const labelColor = activity === 'waiting' ? mix(P.amber, P.hi, 0.5 * ((Math.sin(now / 160) + 1) / 2)) : colorOf(activity, kind)
+  cells.write(room + 3, 0, label, labelColor)
   cells.write(room + 3, 1, note, P.label)
   return cells.words
 }

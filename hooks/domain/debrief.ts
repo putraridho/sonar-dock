@@ -1,9 +1,11 @@
 // The mission debrief: the session in a few lines, for /sonar debrief and /sonar off.
 
 import type { Stats } from '../../types'
+import { spendOf } from './budget'
+import { warmth } from './heat'
 import { threatName } from './threat'
 import { TOOLS, asToolKind } from './tools'
-import { plural } from '../text/format'
+import { clock, duration, plural } from '../text/format'
 
 const KINDS_SHOWN = 5
 
@@ -19,8 +21,8 @@ export function watchStart(s: Stats, log: readonly { at: number }[], loadedAt: n
   return Math.min(s.startedAt ?? loadedAt, loadedAt, ...log.map(l => l.at), ...[...(s.edited ?? []), ...(s.failed ?? [])].map(m => m.at))
 }
 
-// The headline, then the counts, the calls by kind (most first), and what it cost.
-export function debriefLines(s: Stats, costUsd: number | null, watchMs: number): string[] {
+// The headline, then the counts, the calls by kind (most first), and what it cost (against the budget, if one is set).
+export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, budgetUsd: number | null = null): string[] {
   const head = `DEBRIEF ▸ ${watchLength(watchMs)} on watch`
   if (s.ops === 0 && s.turns === 0) return [head, 'No contacts this session.']
   const counts = [plural(s.turns, 'turn'), plural(s.ops, 'action'), plural(s.edits, 'edit'), `${plural(s.files.length, 'file')} touched`]
@@ -30,7 +32,36 @@ export function debriefLines(s: Stats, costUsd: number | null, watchMs: number):
     .sort((a, b) => b[1] - a[1])
     .slice(0, KINDS_SHOWN)
     .map(([k, n]) => `${TOOLS[asToolKind(k)].noun} ${n}`)
+  const longest = s.slow?.[0]
   const close = [`peak threat ${threatName(s.peak ?? 0).toLowerCase()}`]
-  if (costUsd !== null) close.push(`$${costUsd.toFixed(2)}`)
-  return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), close.join(' · ')]
+  if (costUsd !== null) close.push(spendOf(costUsd, budgetUsd))
+  return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), ...(longest?.ms ? [`longest ${duration(longest.ms)} ▸ ${longest.tool} ${longest.detail}`] : []), close.join(' · ')]
+}
+
+const two = (n: number) => String(n).padStart(2, '0')
+
+// "sonar-debrief-2026-12-09-1405.md": the saved debrief's name, in local time; `copy` 2 and up add
+// "-2", so one that is taken is not overwritten.
+export function debriefFileName(at: number, copy = 1): string {
+  const d = new Date(at)
+  return `sonar-debrief-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${copy > 1 ? `-${copy}` : ''}.md`
+}
+
+// Text as a code span: a backtick inside it would end the span early.
+const code = (text: string) => `\`${text.replace(/`/g, "'").replace(/\s+/g, ' ')}\``
+
+// The debrief as a markdown file: a dated heading, its lines as a list, then the slowest calls, the
+// files edited (hottest first, with their counts) and the errors, each a short section if it has any.
+export function debriefMarkdown(s: Stats, lines: readonly string[], at: number): string {
+  const d = new Date(at)
+  const out = [`# Sonar Dock debrief — ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, '', ...lines.map(l => `- ${l}`)]
+  const section = (title: string, items: string[]) => {
+    if (items.length > 0) out.push('', `## ${title}`, '', ...items.map(i => `- ${i}`))
+  }
+  section('Slowest calls', (s.slow ?? []).map(m => `${duration(m.ms ?? 0)} ▸ ${m.tool} ${code(m.detail)}`))
+  const heat = s.heat ?? {}
+  const files = s.files.map(path => ({ path, e: heat[path]?.e ?? 0, r: heat[path]?.r ?? 0 })).sort((a, b) => warmth(b) - warmth(a))
+  section('Files edited', files.map(f => `${code(f.path)}${f.e + f.r === 0 ? '' : ` — ${plural(f.e, 'edit')}, ${plural(f.r, 'read')}`}`))
+  section('Errors', (s.failed ?? []).map(m => `${clock(m.at).slice(0, 5)} ${m.tool} ${code(m.detail)}${m.reason ? ` — ${m.reason}` : ''}`))
+  return `${out.join('\n')}\n`
 }

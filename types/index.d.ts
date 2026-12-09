@@ -4,7 +4,7 @@ export type LogLine = {
   tool: string
   detail: string
   state: 'run' | 'ok' | 'err'
-  /** A tool kind, or 'prompt' for a line that records what the person asked. */
+  /** A tool kind, 'prompt' for a line that records what the person asked, or 'compact' for the rule at a compaction. */
   kind?: string
   end?: number
   /** The subagent that made the call, by its number in the session (1, 2, ...); absent on the main loop. */
@@ -12,7 +12,7 @@ export type LogLine = {
 }
 
 /** One call the totals can list: when, which tool, what it touched, and why it failed. */
-export type Mark = { at: number; tool: string; detail: string; reason?: string }
+export type Mark = { at: number; tool: string; detail: string; reason?: string; /** How long the call ran, in ms (kept on the slowest list only). */ ms?: number }
 
 export type Stats = {
   ops: number
@@ -28,13 +28,15 @@ export type Stats = {
   peak?: number
   /** Per file path, how often it was edited and read (absent in stats from before 0.8.0). */
   heat?: Record<string, { e: number; r: number }>
+  /** The session's slowest calls, longest first, `at` being when each began (absent in stats from before 0.10.0). */
+  slow?: Mark[]
   /** When the session began (absent in stats from before 0.7.1). */
   startedAt?: number
   turnStartedAt: number | null
 }
 
 /** Which total the pane lists under the totals row. */
-export type Inspect = 'edits' | 'files' | 'errors' | null
+export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | null
 
 export type Reserves = {
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]

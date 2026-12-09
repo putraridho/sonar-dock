@@ -75,3 +75,22 @@ export function threatName(level: number): string {
 export function clampThreat(level: number): number {
   return Math.max(0, Math.min(MAX_THREAT, level))
 }
+
+/** This many failures in a row from one tool raise the level, once. */
+export const FAILURE_STREAK = 3
+const REPEAT_STEP = 1
+
+// How long a tool's run of failures is after one more call: it grows on a failure and a success ends it.
+export function nextStreak(streak: number, isFailed: boolean): number {
+  return isFailed ? streak + 1 : 0
+}
+
+// "BASH", "SLACK SEND MESSAGE": a tool as the alert names it.
+function toolLabel(tool: string): string {
+  return (tool.startsWith('mcp__') ? (tool.split('__')[2] ?? tool) : tool).replace(/_/g, ' ').toUpperCase()
+}
+
+// The alert a run of failures sounds: only as it reaches FAILURE_STREAK, so a run sounds once.
+export function repeatedFailure(tool: string, streak: number): Threat | null {
+  return streak === FAILURE_STREAK ? { name: `REPEATED FAILURE ▸ ${toolLabel(tool)} ×${streak}`, step: REPEAT_STEP } : null
+}

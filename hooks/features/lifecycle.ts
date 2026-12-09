@@ -4,7 +4,8 @@
 import type { EngineInterface, On } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
-import { debriefLines, watchStart } from '../domain/debrief'
+import { budgetOf, budgetReport, parseBudget } from '../domain/budget'
+import { debriefFileName, debriefLines, debriefMarkdown, watchStart } from '../domain/debrief'
 import { fiveHourPercent, roughly, toReserves, windowName } from '../domain/usage'
 import type { Appearance } from '../runtime/appearance'
 import { THEME_KEY, resolveMode } from '../runtime/appearance'
@@ -25,9 +26,11 @@ const stats = atom({ plugin: 'sonar-dock', key: 'stats' } as const, INITIAL.stat
 const log = atom({ plugin: 'sonar-dock', key: 'log' } as const, INITIAL.log)
 
 const SKIN_KEY = 'skin'
+const BUDGET_KEY = 'budget'
 const PANE_SIZE = { columns: 66, rows: 40 }
 const BOOT_STEP_MS = 280
 const TOAST_MS = 6000
+const SAVE_TRIES = 9
 
 export function installLifecycle(on: On, ctx: Context): void {
   const { hud, appearance, scene, limits, pace } = ctx
@@ -42,6 +45,7 @@ export function installLifecycle(on: On, ctx: Context): void {
     await syncMode($, appearance)
     // The skin stays as the person last left it, across sessions, until /sonar off.
     if ((await $.store.get(SKIN_KEY)) === true) await update($, skin, () => true)
+    ctx.budget.limit = budgetOf(await $.store.get(BUDGET_KEY))
     const first = toReserves(await $.session.usage())
     scene.noteUsage(fiveHourPercent(first))
     pace.note(first, Date.now())
@@ -65,6 +69,20 @@ export function installLifecycle(on: On, ctx: Context): void {
 
   on('command.run', { command: 'sonar' }, async ($, e) => {
     const arg = e.args.trim()
+    // The cost budget lives in the store, like the skin: a ceiling the person keeps across sessions.
+    const budgetArg = /^budget(?:\s+(.*))?$/i.exec(arg)
+    if (budgetArg) {
+      const want = parseBudget(budgetArg[1] ?? '')
+      if (want.kind === 'invalid') return { text: 'Sonar Dock budget: give an amount above zero, like /sonar budget 5, or /sonar budget off.' }
+      if (want.kind === 'off') {
+        await $.store.delete(BUDGET_KEY)
+        ctx.budget.limit = null
+        return { text: 'Sonar Dock budget cleared.' }
+      }
+      if (want.kind === 'set') await $.store.set(BUDGET_KEY, want.usd)
+      ctx.budget.limit = want.kind === 'set' ? want.usd : budgetOf(await $.store.get(BUDGET_KEY))
+      return { text: `Sonar Dock budget: ${budgetReport(ctx.budget.limit, (await read($, reserves)).costUsd)}` }
+    }
     if (arg === 'light' || arg === 'dark' || arg === 'auto') {
       await $.store.set(THEME_KEY, arg)
       await syncMode($, appearance)
@@ -73,9 +91,10 @@ export function installLifecycle(on: On, ctx: Context): void {
     const debrief = async () => {
       const s = await read($, stats)
       const started = watchStart(s, await read($, log), ctx.startedAt)
-      return debriefLines(s, (await read($, reserves)).costUsd, Date.now() - started).join('\n')
+      return debriefLines(s, (await read($, reserves)).costUsd, Date.now() - started, ctx.budget.limit).join('\n')
     }
     if (arg === 'debrief') return { text: await debrief() }
+    if (/^debrief\s+(--)?save$/.test(arg)) return { text: await saveDebrief($, ctx) }
     const isOn = arg !== 'off'
     await update($, skin, () => isOn)
     await $.store.set(SKIN_KEY, isOn)
@@ -93,11 +112,32 @@ export function installLifecycle(on: On, ctx: Context): void {
     scene.noteUsage(fiveHourPercent(r))
     pace.note(r, at)
     await update($, reserves, () => r)
+    ctx.budget.limit = budgetOf(await $.store.get(BUDGET_KEY))
+    const over = ctx.budget.crossed(r.costUsd, ctx.budget.limit)
+    if (over !== null) $.ui.toast(over, { timeoutMs: TOAST_MS })
     for (const l of limits.crossed(r)) $.ui.toast(`${windowName(l.kind)} usage at ${Math.round(l.percentUsed)}%`, { timeoutMs: TOAST_MS })
     // Before a line is crossed: a window whose pace says it fills soon, ahead of its reset.
     for (const s of pace.soon(r, at)) $.ui.toast(`${windowName(s.kind)} window full in ${roughly(s.ms)} at this pace`, { timeoutMs: TOAST_MS })
     return next(e)
   })
+}
+
+// Writes the debrief as markdown in the session's working directory, under a name no file has yet,
+// and answers with the path (or why it could not).
+async function saveDebrief($: EngineInterface, ctx: Context): Promise<string> {
+  const s = await read($, stats)
+  const at = Date.now()
+  const lines = debriefLines(s, (await read($, reserves)).costUsd, at - watchStart(s, await read($, log), ctx.startedAt), ctx.budget.limit)
+  const folder = (await $.session.cwd()).replace(/\/+$/, '')
+  try {
+    for (let copy = 1; copy <= SAVE_TRIES; copy++) {
+      const path = `${folder}/${debriefFileName(at, copy)}`
+      if ((await $.fs.write(path, debriefMarkdown(s, lines, at), { ifVersion: 0 })).isSet) return `Debrief saved to ${path}`
+    }
+    return `Could not save the debrief: ${SAVE_TRIES} files for this minute already exist.`
+  } catch (error) {
+    return `Could not save the debrief: ${error instanceof Error ? error.message : String(error)}`
+  }
 }
 
 // Opens the pane and plays its boot sequence.

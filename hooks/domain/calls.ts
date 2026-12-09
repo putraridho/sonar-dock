@@ -47,6 +47,8 @@ export function promptLine(text: string): string {
 }
 
 export const PROMPT_KIND = 'prompt'
+/** The kind of the line that marks the conversation being compacted. */
+export const COMPACT_KIND = 'compact'
 
 // Whether the person sent a prompt themselves: typed at the terminal, or through Remote Control.
 // Task notifications, subagent reports, scheduled prompts and peers' messages arrive as prompts too.
@@ -63,9 +65,25 @@ export function isRepeatPrompt(lines: readonly { kind?: string; detail: string; 
   return last !== undefined && last.detail === text && at - last.at < REPEAT_WINDOW_MS
 }
 
-// A log line that records a tool call, not a prompt.
+// A log line that records a tool call, not a prompt or the rule drawn at a compaction.
 export function isCall(line: { kind?: string }): boolean {
-  return line.kind !== PROMPT_KIND
+  return line.kind !== PROMPT_KIND && line.kind !== COMPACT_KIND
+}
+
+// A log line that is the rule drawn where the conversation was compacted.
+export function isCompaction(line: { kind?: string }): boolean {
+  return line.kind === COMPACT_KIND
+}
+
+// The log line for a compaction: a marker, not a call.
+export function compactionLine(at: number): { id: string; at: number; tool: string; detail: string; state: 'ok'; kind: string } {
+  return { id: `compact:${at}`, at, tool: 'SYS', detail: 'context compacted', state: 'ok', kind: COMPACT_KIND }
+}
+
+// "── context compacted ────": a dim rule with its words, `width` wide (the words alone if narrower).
+export function ruleWith(words: string, width: number): string {
+  const head = `── ${words} `
+  return head + '─'.repeat(Math.max(0, width - head.length))
 }
 
 export function isPath(text: string): boolean {

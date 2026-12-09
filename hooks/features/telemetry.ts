@@ -5,9 +5,12 @@ import type { EngineInterface, On } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { LogLine, Mark, Stats, TurnRecord } from '../../types'
-import { PROMPT_KIND, describeCall, failureOf, isCall, isFromPerson, isRepeatPrompt, promptLine, tagOf } from '../domain/calls'
+import { DONE_KEY, DONE_SIGNAL_MS, awayOptions, turnSignal } from '../domain/attention'
+import { PROMPT_KIND, compactionLine, describeCall, failureOf, isCall, isFromPerson, isRepeatPrompt, promptLine, tagOf } from '../domain/calls'
 import { warmed } from '../domain/heat'
+import { slowed } from '../domain/slow'
 import { DANGER_STEP, FAILURE_FLOOR, threatName, threatOf } from '../domain/threat'
+import type { Threat } from '../domain/threat'
 import { TOOLS, toolKind } from '../domain/tools'
 import type { ToolKind } from '../domain/tools'
 import { fiveHourPercent } from '../domain/usage'
@@ -45,6 +48,14 @@ export function installTelemetry(on: On, ctx: Context): void {
     return next(e)
   }).catch((_$, e, next) => next(e))
 
+  // The conversation was compacted: a rule in the feed, not a call. A subagent's own compaction and
+  // a precompute (which installs nothing) leave none, nor does a veto.
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    if (done.skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined) await update($, log, list => [...list, compactionLine(Date.now())].slice(-LOG_LIMIT))
+    return done
+  })
+
   on('tool.call', async ($, e, next) => {
     const kind = toolKind(e.tool)
     const detail = describeCall(e)
@@ -60,6 +71,7 @@ export function installTelemetry(on: On, ctx: Context): void {
     await update($, log, list => [...list, { id, at: Date.now(), tool: TOOLS[kind].tag, detail, state: 'run', kind, agent } satisfies LogLine].slice(-LOG_LIMIT))
     $.ui.status(hud.statusText(`${TOOLS[kind].tag} ${fit(detail, STATUS_DETAIL).trim()}`))
 
+    const began = Date.now()
     const ran = await next(e).finally(() => {
       surfaces.callEnded(id)
       agents.callEnded(agent, Date.now())
@@ -67,11 +79,15 @@ export function installTelemetry(on: On, ctx: Context): void {
     })
 
     const isFailed = ran.isError === true || ran.deny !== undefined
+    const repeated = ctx.streaks.note(e.tool, isFailed)
+    if (repeated) await raiseRepeat($, ctx, repeated)
     blip.isLive = false
     blip.isFailed = isFailed
     await update($, log, list => list.map((l): LogLine => (l.id === id ? { ...l, state: isFailed ? 'err' : 'ok', end: Date.now() } : l)))
     const mark: Mark = { at: Date.now(), tool: TOOLS[kind].tag, detail, ...(isFailed ? { reason: failureOf(ran) } : {}) }
-    await update($, stats, s => tally(s, kind, isFailed, (e as { file_path?: unknown }).file_path, mark))
+    // A call's time is its run: the wait for the person to allow it is left out.
+    const ms = Date.now() - began - ctx.asks.take(id, Date.now())
+    await update($, stats, s => ({ ...tally(s, kind, isFailed, (e as { file_path?: unknown }).file_path, mark), slow: slowed(s.slow ?? [], { ...mark, at: began, ms }) }))
     if (isFailed) await setThreat($, ctx, Math.max(hud.level, FAILURE_FLOOR))
     return ran
   }).catch((_$, e, next) => next(e))
@@ -88,7 +104,14 @@ export function installTelemetry(on: On, ctx: Context): void {
     }
     await update($, stats, x => ({ ...x, turnStartedAt: null }))
     surfaces.turnEnded()
-    $.ui.status(hud.statusText())
+    // The turn is done and it is the person's move: a short signal, and for a long turn a
+    // notification that only reaches someone who has left.
+    const signal = turnSignal(e)
+    if (signal) {
+      scene.waitFor('done', signal.note, DONE_SIGNAL_MS)
+      if (signal.notify !== undefined) await $.ui.notify(signal.notify, awayOptions(DONE_KEY)).then(r => r.isSent && scene.sent(DONE_KEY), () => undefined)
+    }
+    $.ui.status(hud.statusText(signal ? 'TURN DONE' : undefined))
     return next(e)
   })
 }
@@ -102,6 +125,13 @@ async function raiseAlarm($: EngineInterface, ctx: Context, tool: string, input:
   await update($, alert, () => danger.name)
   const word = danger.step >= DANGER_STEP ? 'RED ALERT' : 'CAUTION'
   $.ui.toast(`⚠ ${word} ▸ ${danger.name} DETECTED`, { timeoutMs: ALERT_TOAST_MS })
+}
+
+// A run of failures from one tool: one level up, the alert named for it, and a toast.
+async function raiseRepeat($: EngineInterface, ctx: Context, repeat: Threat): Promise<void> {
+  await setThreat($, ctx, ctx.hud.level + repeat.step)
+  await update($, alert, () => repeat.name)
+  $.ui.toast(`⚠ ${repeat.name}`, { timeoutMs: ALERT_TOAST_MS })
 }
 
 // Sets the threat level, and the session's peak with it.

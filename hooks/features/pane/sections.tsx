@@ -1,7 +1,7 @@
 // The dashboard's sections, top to bottom: threat, usage gauges, the activity log, the totals.
 
 import type { Inspect, LogLine, Mark, Reserves, Stats } from '../../../types'
-import { isCall } from '../../domain/calls'
+import { isCall, isCompaction, ruleWith } from '../../domain/calls'
 import { warmth } from '../../domain/heat'
 import { TOOLS, asToolKind } from '../../domain/tools'
 import { ALERT_LEVEL, threatName } from '../../domain/threat'
@@ -11,7 +11,7 @@ import { typed } from '../../motion/effects'
 import type { Motion } from '../../motion/motion'
 import { agentTag } from '../../runtime/agents'
 import type { RosterRow } from '../../runtime/agents'
-import { clock, noun, plural, sentenceCase } from '../../text/format'
+import { clock, duration, noun, plural, sentenceCase } from '../../text/format'
 import { gaugeColor, mixHex } from '../../theme/palette'
 import type { Mode, Swatch } from '../../theme/palette'
 import { LABEL_W } from './kit'
@@ -101,6 +101,17 @@ export function ActivityLog({ ui, C, T, lines, width, motion }: Section & { line
       {lines.map(line => {
         const p = motion.entrance(`log:${line.id}`, 500)
         const enter = ease(p)
+        // A compaction is a dim rule across the feed, past which the conversation starts over.
+        if (isCompaction(line)) {
+          return (
+            <Box flexDirection="row" width={width}>
+              <Box width={TIME_W} flexShrink={0}>
+                <T color={C.mute}>{clock(line.at).slice(0, 5)}</T>
+              </Box>
+              <T color={mixHex(C.screen, C.mute, enter)}>{ruleWith(line.detail, width - TIME_W)}</T>
+            </Box>
+          )
+        }
         const kind = asToolKind(line.kind)
         // A prompt reads as the person speaking; a call, as its tool (and its subagent, if any).
         const isAsked = !isCall(line)
@@ -134,7 +145,7 @@ export function ActivityLog({ ui, C, T, lines, width, motion }: Section & { line
 /** Rows a total's list takes at most, its "more" line included. */
 export const INSPECT_ROWS = 8
 
-// The totals; edits, files and errors are buttons that open their list under the row.
+// The totals; edits, files, errors and the slowest call are buttons that open their list under the row.
 export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: Stats; open: Inspect; onToggle: (k: Exclude<Inspect, null>) => void }) {
   const { Box, Button } = ui
   const totals = [
@@ -142,6 +153,7 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
     { k: 'edits', n: stats.edits, word: noun(stats.edits, 'edit'), isAlarm: false },
     { k: 'files', n: stats.files.length, word: noun(stats.files.length, 'file'), isAlarm: false },
     { k: 'errors', n: stats.errors, word: noun(stats.errors, 'error'), isAlarm: stats.errors > 0 },
+    ...(stats.slow?.length ? [{ k: 'slow' as const, n: stats.slow.length, word: `slowest ${duration(stats.slow[0]!.ms ?? 0)}`, isAlarm: false }] : []),
   ] as const
   return (
     <Box flexDirection="row" flexWrap="wrap">
@@ -156,7 +168,7 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
         ) : (
           <Box marginRight={2}>
             <Button key={`total:${t.k}`} plain onPress={() => onToggle(t.k)}>
-              {`${t.n} ${t.word} ${open === t.k ? '▾' : '▸'}`}
+              {`${t.k === 'slow' ? '' : `${t.n} `}${t.word} ${open === t.k ? '▾' : '▸'}`}
             </Button>
             {t.isAlarm && <T color={C.red}>{' !'}</T>}
           </Box>
@@ -167,11 +179,13 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
 }
 
 // The list a total opens: newest first, cut to INSPECT_ROWS with a line saying how many more.
-export function inspected(stats: Stats, open: Inspect): { rows: { time?: number; tool?: string; text: string; reason?: string }[]; more: number } {
+export function inspected(stats: Stats, open: Inspect): { rows: { time?: number; tool?: string; text: string; reason?: string; ms?: number }[]; more: number } {
   const all =
     open === 'files'
       ? [...stats.files].reverse().map(text => ({ text }))
-      : [...((open === 'edits' ? stats.edited : open === 'errors' ? stats.failed : undefined) ?? [])].reverse().map((m: Mark) => ({ time: m.at, tool: m.tool, text: m.detail, reason: m.reason }))
+      : open === 'slow'
+        ? (stats.slow ?? []).map((m: Mark) => ({ ms: m.ms ?? 0, tool: m.tool, text: m.detail }))
+        : [...((open === 'edits' ? stats.edited : open === 'errors' ? stats.failed : undefined) ?? [])].reverse().map((m: Mark) => ({ time: m.at, tool: m.tool, text: m.detail, reason: m.reason }))
   const room = all.length > INSPECT_ROWS ? INSPECT_ROWS - 1 : INSPECT_ROWS
   return { rows: all.slice(0, room), more: all.length - Math.min(all.length, room) }
 }
@@ -258,6 +272,10 @@ export function Roster({ ui, C, T, roster, width }: Section & { roster: RosterRo
   )
 }
 
+/** A slow call's columns: its duration, then its tool tag. */
+const SLOW_W = 8
+const TAG_W = 7
+
 export function Inspector({ ui, C, T, stats, open, width }: Section & { stats: Stats; open: Inspect; width: number }) {
   const { Box } = ui
   if (open === null) return null
@@ -273,8 +291,18 @@ export function Inspector({ ui, C, T, stats, open, width }: Section & { stats: S
               <T color={C.mute}>{clock(r.time).slice(0, 5)}</T>
             </Box>
           )}
+          {r.ms !== undefined && (
+            <Box width={SLOW_W} flexShrink={0}>
+              <T color={C.amber}>{duration(r.ms)}</T>
+            </Box>
+          )}
+          {r.ms !== undefined && (
+            <Box width={TAG_W} flexShrink={0}>
+              <T color={C.mute}>{r.tool}</T>
+            </Box>
+          )}
           <Box flexGrow={1} flexShrink={1}>
-            <T color={open === 'errors' ? C.red : C.ink}>{tailOf(r.text, width - (r.time === undefined ? 0 : TIME_W))}</T>
+            <T color={open === 'errors' ? C.red : C.ink}>{tailOf(r.text, width - (r.time === undefined ? 0 : TIME_W) - (r.ms === undefined ? 0 : SLOW_W + TAG_W))}</T>
             {r.reason !== undefined && <T color={C.mute}>{`  ${r.reason}`}</T>}
           </Box>
         </Box>

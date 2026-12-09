@@ -163,12 +163,159 @@ describe('timelines', () => {
   })
 })
 
+describe('mindmaps', () => {
+  const source = 'mindmap\n  root((Plan))\n    Build\n      ::icon(fa fa-wrench)\n      id[Compile]:::big\n      "Run **tests**"\n    ))Ship((\n      `Notes`\n    )Later(\n      id{{Maybe}}\n      A rather long label that cannot fit'
+  test('the root in a box, its branches below with their children, each depth in its own ink', async () => {
+    const drawn = drawMermaid(source)!
+    const text = lines(drawn.rows)
+    expect(drawn.title).toBe('mindmap')
+    expect(text[0]).toMatch(/^╭─+╮$/)
+    expect(text[1]).toBe('│ Plan │')
+    for (const word of ['Build', 'Compile', 'Run **tests**', 'Ship', 'Notes', 'Later', 'Maybe']) expect(text.some(l => l.includes(word))).toBe(true)
+    for (const gone of ['icon', 'big', ':::', '((', '))', '{{', '`']) expect(text.join('\n')).not.toContain(gone)
+    const at = (word: string) => text.findIndex(l => l.includes(word))
+    expect(at('Plan')).toBeLessThan(at('Build'))
+    expect(at('Build')).toBeLessThan(at('Compile'))
+    expect(at('Compile')).toBeLessThan(at('Ship'))
+    expect(text[at('Build')]).toContain('├─ ')
+    expect(text[at('Compile')]).toContain('│  ├─ ')
+    expect(text[at('Later')]).toContain('└─ ')
+    expect(text[at('A rather')]).toContain('   └─ ')
+    const ink = (word: string) => drawn.rows.flat().find(r => r.text === word)?.ink
+    expect(ink('Build')).toBe('s0')
+    expect(ink('Compile')).toBe('s1')
+    expect(ink('Plan')).toBe('label')
+  })
+
+  test('long labels are cut with an ellipsis to the columns', async () => {
+    const drawn = drawMermaid(source, 24)!
+    expect(Math.max(...drawn.rows.map(rowWidth))).toBeLessThanOrEqual(24)
+    expect(lines(drawn.rows).some(l => l.includes('…'))).toBe(true)
+    expect(lines(drawn.rows).join('\n')).toContain('Compile')
+    expect(Math.max(...drawMermaid('mindmap\n  A very long root label indeed\n    x', 12)!.rows.map(rowWidth))).toBeLessThanOrEqual(12)
+  })
+
+  test('a bare root, tabs, and anything that is not one tree', async () => {
+    expect(lines(drawMermaid('mindmap\n  Only')!.rows)).toEqual(['╭──────╮', '│ Only │', '╰──────╯'])
+    expect(lines(drawMermaid('mindmap\n\tA\n\t\tB')!.rows).some(l => l.includes('└─ B'))).toBe(true)
+    expect(drawMermaid('mindmap\n  One\n  Two')).toBe(null)
+    expect(drawMermaid('mindmap\n    Deep\n  Shallow')).toBe(null)
+    expect(drawMermaid('mindmap\n')).toBe(null)
+    expect(drawMermaid('mindmap\n  root(())')).toBe(null)
+  })
+})
+
+describe('user journeys', () => {
+  const source = 'journey\n  title My day\n  section Work\n    Make tea: 5: Me\n    Do work: 1: Me, Cat\n    Lunch: 3\n  section Home\n    Sit: 4: Me'
+  test('a rule per section, a row per task: name, meter, face and actors', async () => {
+    const drawn = drawMermaid(source)!
+    const text = lines(drawn.rows)
+    expect(drawn.title).toBe('journey · My day')
+    expect(text.length).toBe(6)
+    expect(text[0]).toMatch(/^┄┄┄ Work ┄+$/)
+    expect(text[4]).toMatch(/^┄┄┄ Home ┄+$/)
+    expect(text[1]).toMatch(/^Make tea +●●●●●  :\)  Me$/)
+    expect(text[2]).toMatch(/^Do work +●○○○○  :\(  Me, Cat$/)
+    expect(text[3]).toMatch(/^Lunch +●●●○○  :\|$/)
+    expect(text.findIndex(l => l.includes('Sit'))).toBeGreaterThan(text.findIndex(l => l.includes('Home')))
+  })
+
+  test('the face and filled dots turn red when it went badly, amber so-so and green well; actors dim', async () => {
+    const rows = drawMermaid(source)!.rows
+    const inkOf = (row: number, text: string) => rows[row]!.find(r => r.text.includes(text))?.ink
+    expect(inkOf(1, '●●●●●')).toBe('s3')
+    expect(inkOf(2, '●')).toBe('crit')
+    expect(inkOf(2, ':(')).toBe('crit')
+    expect(inkOf(3, ':|')).toBe('note')
+    expect(inkOf(2, '○○○○')).toBe('edge')
+    expect(inkOf(2, 'Me, Cat')).toBe('edge')
+    expect(inkOf(1, 'Make tea')).toBe('label')
+  })
+
+  test('the columns cut names and actors; a score out of one to five, or a stray line, stays code', async () => {
+    const narrow = drawMermaid('journey\n  section S\n    A very long task name indeed: 4: Alice, Bob, Carol, Dave', 30)!
+    expect(Math.max(...narrow.rows.map(rowWidth))).toBeLessThanOrEqual(30)
+    expect(lines(narrow.rows).join('\n')).toContain('…')
+    expect(drawMermaid('journey\n  Tea: 6: Me')).toBe(null)
+    expect(drawMermaid('journey\n  Tea: 0: Me')).toBe(null)
+    expect(drawMermaid('journey\n  Tea: lots: Me')).toBe(null)
+    expect(drawMermaid('journey\n  title Nothing')).toBe(null)
+  })
+})
+
+describe('xy charts', () => {
+  const source = 'xychart-beta\n  title "Sales"\n  x-axis [jan, feb, mar]\n  y-axis "Revenue" 0 --> 80\n  bar [10, 40, 80]\n  line [20, 40, 60]'
+  test('bars as columns to an eighth of a row, a y axis with its range, the labels under', async () => {
+    const drawn = drawMermaid(source)!
+    const text = lines(drawn.rows)
+    expect(drawn.title).toBe('xychart · Sales')
+    expect(text[0]).toBe('Revenue')
+    expect(text[1]).toMatch(/^80 ┤/)
+    expect(text.some(l => /^ 0 ┤/.test(l))).toBe(true)
+    expect(text.some(l => /^40 ┤/.test(l))).toBe(true)
+    const baseline = text.findIndex(l => l.includes('└──'))
+    expect(text[baseline + 1]).toMatch(/jan +feb +mar/)
+    // 10 of 80 over nine rows is nine eighths: a full cell under a thin one; 80 fills the column.
+    const first = text[baseline + 1]!.indexOf('jan') + 1
+    const column = (x: number) => text.slice(1, baseline).map(l => [...l][x] ?? ' ').join('')
+    expect(column(first).trim()).toBe('▁█')
+    expect(column(text[baseline + 1]!.indexOf('mar') + 1)).toBe('█'.repeat(9))
+  })
+
+  test('a line series is a dot at each value, in another ink than the bars', async () => {
+    const drawn = drawMermaid(source)!
+    expect(lines(drawn.rows).join('').match(/●/g)!.length).toBe(4)
+    expect(drawn.rows.flat().some(r => r.ink === 's0' && /[▁-█]/.test(r.text))).toBe(true)
+    expect(drawn.rows.flat().some(r => r.ink === 's1' && r.text.includes('●'))).toBe(true)
+    expect(lines(drawn.rows).at(-1)).toContain('█ bar')
+    const dots = lines(drawMermaid('xychart\n  x-axis [a, b]\n  line [1, 9]')!.rows)
+    const [a, b] = ['a', 'b'].map(label => dots.at(-1)!.indexOf(label))
+    const row = (x: number) => dots.findIndex(l => l[x] === '●')
+    expect(row(b!)).toBeGreaterThanOrEqual(0)
+    expect(row(b!)).toBeLessThan(row(a!))
+  })
+
+  test('horizontal draws a row per category, bar and value, like the pie', async () => {
+    const drawn = drawMermaid('xychart-beta horizontal\n  x-axis "Kind" [cats, dogs]\n  y-axis "Count" 0 --> 10\n  bar [5, 10]')!
+    const text = lines(drawn.rows)
+    expect(text[0]).toBe('Kind')
+    const cats = text.find(l => l.startsWith('cats'))!
+    const dogs = text.find(l => l.startsWith('dogs'))!
+    expect(dogs).toMatch(/│█{36} +10$/)
+    expect(cats).toMatch(/│█{18} +5$/)
+    expect(text.at(-1)).toBe('      Count')
+    expect(text.findIndex(l => l.includes('cats'))).toBeLessThan(text.findIndex(l => l.includes('dogs')))
+    expect(drawn.rows.flat().some(r => r.ink === 's0')).toBe(true)
+  })
+
+  test('a numeric x range spreads its labels; a chart too wide for the columns turns horizontal', async () => {
+    const ranged = lines(drawMermaid('xychart\n  x-axis "t" 0 --> 10\n  y-axis 0 --> 5\n  bar [1, 2, 3]')!.rows).join('\n')
+    expect(ranged).toMatch(/0 +5 +10/)
+    const many = 'xychart-beta\n  x-axis [alpha, bravo, charlie, delta, echo, foxtrot]\n  bar [3, 1, 4, 1, 5, 9]'
+    expect(lines(drawMermaid(many)!.rows).some(l => l.includes('└──'))).toBe(true)
+    const fit = drawMermaid(many, 40)!
+    expect(Math.max(...fit.rows.map(rowWidth))).toBeLessThanOrEqual(40)
+    expect(lines(fit.rows).some(l => l.trim().startsWith('alpha') && l.includes('│'))).toBe(true)
+    const tight = drawMermaid(many, 20)!
+    expect(Math.max(...tight.rows.map(rowWidth))).toBeLessThanOrEqual(20)
+    expect(lines(tight.rows).length).toBeGreaterThan(6)
+  })
+
+  test('malformed input stays as code', async () => {
+    expect(drawMermaid('xychart-beta\n  x-axis [a, b]')).toBe(null)
+    expect(drawMermaid('xychart-beta\n  bar [1, two]')).toBe(null)
+    expect(drawMermaid('xychart-beta\n  bar []')).toBe(null)
+    expect(drawMermaid('xychart-beta\n  y-axis 10 --> 1\n  bar [1]')).toBe(null)
+    expect(drawMermaid('xychart-beta\n  scatter [1, 2]')).toBe(null)
+  })
+})
+
 describe('a reply with mermaid', () => {
   test('splits into words and diagrams; a kind it cannot draw stays markdown', async () => {
     const parts = splitMermaid(fence('graph TD\n  A --> B'))
     expect(parts.map(p => p.kind)).toEqual(['markdown', 'diagram', 'markdown'])
-    const mindmap = fence('mindmap\n  root((Plan))\n    Build')
-    expect(splitMermaid(mindmap)).toEqual([{ kind: 'markdown', text: mindmap }])
+    const quadrant = fence('quadrantChart\n  title Reach\n  x-axis Low --> High\n  Campaign A: [0.3, 0.6]')
+    expect(splitMermaid(quadrant)).toEqual([{ kind: 'markdown', text: quadrant }])
   })
 
   test('keeps the skin and draws the diagram in place of the code block', async ($, on) => {

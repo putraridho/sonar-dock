@@ -50,7 +50,7 @@ export function startLoops(io: Ports, ctx: Context): void {
   animate(() => {
     const radar = surfaces.radar
     if (!radar) return
-    const cells = encodeCells(drawRadar(radar.columns, radar.rows, scene.now(), hud.blips, hud.level, appearance.current))
+    const cells = encodeCells(drawRadar(radar.columns, radar.rows, scene.now(), hud.blips, hud.level, appearance.current, scene.activity === 'waiting'))
     blit(PANE, 'radar', cells, () => (surfaces.radar = null))
   })
 

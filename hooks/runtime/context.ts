@@ -3,12 +3,15 @@
 import { Motion } from '../motion/motion'
 import { Agents } from './agents'
 import { Appearance } from './appearance'
+import { PermissionAsks } from './asks'
+import { BudgetWatch } from './budget'
 import { FlowMeter } from './flow'
 import { Hud } from './hud'
 import { LimitWarnings } from './limits'
 import { LiveFeed } from './live'
 import { Pace } from './pace'
 import { Scene } from './scene'
+import { FailureStreaks } from './streaks'
 import { Surfaces } from './surfaces'
 
 /** Columns of the spinner's stream meter, one sample each. */
@@ -25,6 +28,10 @@ export type Context = {
   readonly limits: LimitWarnings
   readonly agents: Agents
   readonly pace: Pace
+  readonly budget: BudgetWatch
+  readonly streaks: FailureStreaks
+  /** Time each call spent waiting on the person to allow it, kept out of its duration. */
+  readonly asks: PermissionAsks
   /** When this module loaded: a reload loads it again, so the session's start is kept in its stats. */
   readonly startedAt: number
   /** The session's cost when the current turn began. */
@@ -43,6 +50,9 @@ export function createContext(): Context {
     limits: new LimitWarnings(),
     agents: new Agents(),
     pace: new Pace(),
+    budget: new BudgetWatch(),
+    streaks: new FailureStreaks(),
+    asks: new PermissionAsks(),
     startedAt: Date.now(),
     turn: { costAtStart: null },
   }

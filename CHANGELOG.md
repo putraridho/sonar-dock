@@ -2,6 +2,22 @@
 
 What changed in each version of Sonar Dock, newest first.
 
+## 0.10.0 — 2026-12-09
+
+The dock calls you back, and keeps time.
+
+- Needs you: when Claude waits on a permission prompt, a question or a dialog, the core says "Needs you" in amber with a pulsing beacon, the radar turns amber, a toast names what it waits on, and the status line says so.
+- When a turn ends the core shows "turn done" briefly; a turn of a minute or more, or a permission wait, also sends a desktop notification, taken back once you are acting again.
+- The slowest calls: the pane's totals gain a "slowest" entry that opens the session's ten slowest calls, longest first, with each one's duration, tool and detail. A call is timed without its wait for your permission; calls under a second are left out.
+- `/sonar debrief` names the longest call, `longest 2m 14s ▸ BASH npm test`.
+- `/sonar debrief --save` (or `save`) writes the debrief to `sonar-debrief-YYYY-MM-DD-HHMM.md` in the working directory, with the slowest calls, the files edited and the errors, and never overwrites a file.
+- Cost budget: `/sonar budget 5` sets a ceiling, kept across sessions; a toast warns once at 80% and once when the session's cost reaches it. `/sonar budget` shows the spend so far, `/sonar budget off` clears it, and the debrief shows the cost against it, `$3.20 of $5.00`.
+- Repeated failures: three failed calls in a row from one tool raise the threat level a step and sound an alert, `REPEATED FAILURE ▸ BASH ×3`; a success from that tool starts the count over.
+- Compaction marker: when the conversation is compacted, the activity log draws a dim rule, `── context compacted ──`, not counted as an action.
+- Mindmaps: the root in a box, branches down the page, each depth in its own color.
+- User journeys: a dotted rule per section, then a row per task with a five-dot score, a face red, amber or green by the score, and the actors dimmed.
+- XY charts (`xychart-beta`): columns in eighth blocks over a y axis with its range, labels under them, line series as dots in another color; `horizontal`, or a chart too wide, draws a row per category.
+
 ## 0.9.0 — 2026-12-09
 
 Schemas draw as ER diagrams.

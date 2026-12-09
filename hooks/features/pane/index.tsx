@@ -62,7 +62,7 @@ export function installPane(on: On, { motion, scene, surfaces, hud, pace, agents
     if (e.surface === 'terminal') {
       const { Raster } = $.ui.resolve(e)
       surfaces.radar = size
-      radar = <Raster key="radar" columns={size.columns} rows={size.rows} cells={encodeCells(drawRadar(size.columns, size.rows, scene.now(), hud.blips, level, m))} />
+      radar = <Raster key="radar" columns={size.columns} rows={size.rows} cells={encodeCells(drawRadar(size.columns, size.rows, scene.now(), hud.blips, level, m, scene.activity === 'waiting'))} />
     }
     const isEngaged = s.turnStartedAt !== null
     const roster = agents.roster(t)

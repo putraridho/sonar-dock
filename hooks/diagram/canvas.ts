@@ -53,6 +53,19 @@ export function textWidth(text: string): number {
   return w
 }
 
+// `text` cut to fit `max` columns, with an ellipsis where it was.
+export function clip(text: string, max: number): string {
+  if (textWidth(text) <= max) return text
+  let out = ''
+  let w = 0
+  for (const ch of text) {
+    if (w + charWidth(ch) > max - 1) break
+    out += ch
+    w += charWidth(ch)
+  }
+  return `${out}…`
+}
+
 export class Canvas {
   readonly width: number
   readonly height: number

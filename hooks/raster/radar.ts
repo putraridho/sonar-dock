@@ -57,7 +57,7 @@ function dotNoise(x: number, y: number, seed: number): number {
 
 type Spot = { x: number; y: number; blip: Blip; heat: number }
 
-export function drawRadar(columns: number, rows: number, now: number, blips: readonly Blip[], threat: number, mode: Mode = 'dark'): Uint32Array {
+export function drawRadar(columns: number, rows: number, now: number, blips: readonly Blip[], threat: number, mode: Mode = 'dark', isWaiting = false): Uint32Array {
   const P = THEMES[mode]
   const bg = P.isClear ? DEFAULT : P.screen
   const colorOf = (b: Blip) => (b.isFailed ? P.red : toolColor(P, b.kind))
@@ -71,8 +71,10 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
   const sweep = sweepAngle(now)
   const pulse = (Math.sin(now / 180) + 1) / 2
   const isAlert = threat >= ALERT_LEVEL
-  const beam = isAlert ? mix(P.accent, P.red, 0.75) : P.accent
-  const grid = isAlert ? mix(P.grid, P.red, 0.3 + 0.5 * pulse) : P.grid
+  // Blocked on the person: the beam and the rings turn amber, a red alert still wins.
+  const isCalling = isWaiting && !isAlert
+  const beam = isAlert ? mix(P.accent, P.red, 0.75) : isCalling ? mix(P.accent, P.amber, 0.8) : P.accent
+  const grid = isAlert ? mix(P.grid, P.red, 0.3 + 0.5 * pulse) : isCalling ? mix(P.grid, P.amber, 0.3 + 0.5 * pulse) : P.grid
   const live = blips.filter(b => now - b.born <= BLIP_LIFE_MS)
 
   // Sweep trail: a shimmering phosphor wedge behind the beam, densest at its edge.
@@ -195,7 +197,7 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
     write(1, 8, count(live.filter(b => b.isLive).length), P.accent)
     write(1, 10, 'LOCK', P.label)
     write(1, 11, target?.blip.tag ? target.blip.tag.slice(0, scopeLeft - 1) : '——', target ? mix(colorOf(target.blip), P.hi, 0.2) : P.label)
-    write(1, 13, isAlert ? '▲ ALERT' : 'TRACKING', isAlert ? mix(P.red, P.hi, 0.3 * pulse) : P.label)
+    write(1, 13, isAlert ? '▲ ALERT' : isCalling ? 'AWAITING' : 'TRACKING', isAlert ? mix(P.red, P.hi, 0.3 * pulse) : isCalling ? mix(P.amber, P.hi, 0.3 * pulse) : P.label)
     const lx = columns - 7
     legendOf(live).forEach((kind, n) => {
       write(lx, 1 + n * 2, '⣿', P.tools[kind])

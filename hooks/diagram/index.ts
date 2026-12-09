@@ -1,6 +1,6 @@
 // Mermaid in a reply: the fenced blocks picked out of the markdown, and each drawn in cells
 // where its kind is one Sonar Dock draws (flowcharts, sequence, state, class and ER diagrams,
-// pies, gantt charts and timelines).
+// pies, gantt charts, timelines, mindmaps, user journeys and xy charts).
 
 import { rowWidth } from './canvas'
 import type { Rows } from './canvas'
@@ -9,10 +9,13 @@ import { parseEr } from './er'
 import { drawFlowchart, parseFlowchart } from './flowchart'
 import type { Flowchart } from './flowchart'
 import { drawGantt, parseGantt } from './gantt'
+import { drawJourney, parseJourney } from './journey'
+import { drawMindmap, parseMindmap } from './mindmap'
 import { drawPie, parsePie } from './pie'
 import { drawSequence, parseSequence } from './sequence'
 import { parseState } from './state'
 import { drawTimeline, parseTimeline } from './timeline'
+import { drawXyChart, parseXyChart } from './xychart'
 
 export type { Ink, Rows, Run } from './canvas'
 
@@ -40,6 +43,12 @@ export function drawMermaid(source: string, columns = Infinity): { title: string
   if (gantt) return { title: gantt.title ? `gantt · ${gantt.title}` : 'gantt', rows: drawGantt(gantt, Number.isFinite(columns) ? columns : undefined) }
   const timeline = parseTimeline(source)
   if (timeline) return { title: timeline.title ? `timeline · ${timeline.title}` : 'timeline', rows: drawTimeline(timeline) }
+  const mindmap = parseMindmap(source)
+  if (mindmap) return { title: 'mindmap', rows: drawMindmap(mindmap, columns) }
+  const journey = parseJourney(source)
+  if (journey) return { title: journey.title ? `journey · ${journey.title}` : 'journey', rows: drawJourney(journey, columns) }
+  const xy = parseXyChart(source)
+  if (xy) return { title: xy.title ? `xychart · ${xy.title}` : 'xychart', rows: drawXyChart(xy, columns) }
   return null
 }
 

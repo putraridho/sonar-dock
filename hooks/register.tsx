@@ -3,6 +3,7 @@
 
 import type { Register } from 'claude-code'
 
+import { installAttention } from './features/attention'
 import { installChat } from './features/chat/index'
 import { installLifecycle } from './features/lifecycle'
 import { installPane } from './features/pane/index'
@@ -14,6 +15,7 @@ export const register: Register = on => {
   const ctx = createContext()
   installLifecycle(on, ctx)
   installTelemetry(on, ctx)
+  installAttention(on, ctx)
   installStream(on, ctx)
   installChat(on, ctx)
   installPane(on, ctx)
