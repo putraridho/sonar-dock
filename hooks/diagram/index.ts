@@ -1,10 +1,11 @@
 // Mermaid in a reply: the fenced blocks picked out of the markdown, and each drawn in cells
-// where its kind is one Sonar Dock draws (flowcharts, sequence, state and class diagrams, pies,
-// gantt charts and timelines).
+// where its kind is one Sonar Dock draws (flowcharts, sequence, state, class and ER diagrams,
+// pies, gantt charts and timelines).
 
 import { rowWidth } from './canvas'
 import type { Rows } from './canvas'
 import { parseClasses } from './classes'
+import { parseEr } from './er'
 import { drawFlowchart, parseFlowchart } from './flowchart'
 import type { Flowchart } from './flowchart'
 import { drawGantt, parseGantt } from './gantt'
@@ -25,6 +26,7 @@ export function drawMermaid(source: string, columns = Infinity): { title: string
     ['flowchart', parseFlowchart],
     ['state', parseState],
     ['class', parseClasses],
+    ['er', parseEr],
   ]
   for (const [title, parse] of charts) {
     const chart = parse(source)

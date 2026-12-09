@@ -220,6 +220,7 @@ describe('chat touches', () => {
       component: 'AbovePrompt',
       props: {
         hasSurvey: false,
+        isCollapsed: false,
         isWorking: true,
         maxRows: 12,
         bodyColumns: 100,

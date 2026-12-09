@@ -2,6 +2,14 @@
 
 What changed in each version of Sonar Dock, newest first.
 
+## 0.9.0 — 2026-12-09
+
+Schemas draw as ER diagrams.
+
+- ER diagrams: each entity a box with its name over a rule, then a row per attribute with its type, name and keys (`PK`, `FK`, `UK`) in columns; comments left out.
+- Each relationship is a line labelled with its verb and the cardinality at both ends, `places (1 : 0..n)`; non-identifying (`..`) relationships are dotted.
+- Entity blocks, quoted names, aliases (`E["Label"]`) and `direction` are read; an entity named only in a relationship still gets its box.
+
 ## 0.8.0 — 2026-10-29
 
 Heat, a roster, and charts in time.

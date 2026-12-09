@@ -79,6 +79,40 @@ describe('class diagrams', () => {
   })
 })
 
+describe('ER diagrams', () => {
+  const source = 'erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  ORDER ||..|{ LINE_ITEM : "contains"\n  CUSTOMER {\n    int id PK\n    string name\n    int region_id PK, FK "where they live"\n  }\n  %% a note\n  style CUSTOMER fill:#f9f'
+  test('a box per entity: name over a rule, then type, name and keys; the comment is left out', async () => {
+    const drawn = drawMermaid(source)!
+    const text = lines(drawn.rows)
+    expect(drawn.title).toBe('er')
+    expect(text.some(l => l.includes('│ int    id        PK'))).toBe(true)
+    expect(text.some(l => l.includes('│ int    region_id PK, FK'))).toBe(true)
+    expect(text.join('\n')).not.toContain('where they live')
+    expect(text.some(l => l.includes('├'))).toBe(true)
+    const at = (word: string) => text.findIndex(l => l.includes(word))
+    expect(at('CUSTOMER')).toBeLessThan(at('int    id'))
+    expect(at('CUSTOMER')).toBeLessThan(at('ORDER'))
+  })
+
+  test('a relationship: its verb with the cardinality at each end, dotted when non-identifying', async () => {
+    const text = lines(drawMermaid(source)!.rows).join('\n')
+    expect(text).toContain('places (1 : 0..n)')
+    expect(text).toContain('contains (1 : 1..n)')
+    expect(text).toMatch(/┊/)
+    expect(text).toMatch(/│/)
+    expect(lines(drawMermaid('erDiagram\n  A |o--o| B\n  B }o--|{ C')!.rows).join('\n')).toMatch(/\(0\.\.1 : 0\.\.1\)[\s\S]*\(0\.\.n : 1\.\.n\)/)
+  })
+
+  test('an entity named only in a relationship is still drawn; aliases and direction read', async () => {
+    const drawn = drawMermaid('erDiagram\n  direction LR\n  "BIG CAT"[Cat]\n  "BIG CAT" ||--|| OWNER : "is fed by"')!
+    const text = lines(drawn.rows).join('\n')
+    expect(text).toContain('Cat')
+    expect(text).toContain('OWNER')
+    expect(text).toContain('is fed by (1 : 1)')
+    expect(text).toMatch(/── is fed by/)
+  })
+})
+
 describe('pie charts', () => {
   test('a bar per slice, largest first, as long as its share', async () => {
     const drawn = drawMermaid('pie showData\n  title Pets\n  "Cats" : 1\n  "Dogs" : 3')!

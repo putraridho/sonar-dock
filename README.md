@@ -21,7 +21,7 @@ Answer `y` to add the marketplace, then pick a scope (user scope loads it in eve
 | `/sonar debrief` | Sum up the session: turns, actions by kind, files touched, peak threat, cost |
 | `/sonar off` | Stand down and restore the normal chat, with the debrief |
 
-While the skin is on, ` ```mermaid ` blocks in Claude's replies are drawn as diagrams: flowcharts (`TD`, `LR`, `BT`, `RL`), sequence, state and class diagrams, pie charts (as bars), gantt charts (with `YYYY-MM-DD` dates) and timelines. Other diagram kinds stay as code.
+While the skin is on, ` ```mermaid ` blocks in Claude's replies are drawn as diagrams: flowcharts (`TD`, `LR`, `BT`, `RL`), sequence, state, class and ER diagrams, pie charts (as bars), gantt charts (with `YYYY-MM-DD` dates) and timelines. Other diagram kinds stay as code.
 
 In the pane, the files total opens a heat chart of the files edited, hottest first, with each one's edits and reads. While subagents run, an Agents section lists each one: working or idle, its calls, and its latest.
 
@@ -48,7 +48,7 @@ claude plugin test .           # run the tests
 | `domain/` | The rules: tool kinds, the threat matrix, usage windows and their pace, file heat, how calls read, the debrief, spinner words | No |
 | `motion/` | The 30 fps frame clock, text effects (decode, glitch, glint), entrances | No |
 | `raster/` | Pure drawings to cells: radar, AI core, shimmer, meter, timeline, voiceprint | No |
-| `diagram/` | Mermaid flowcharts, sequence, state and class diagrams, pies, gantt charts and timelines, laid out in box-drawing characters | No |
+| `diagram/` | Mermaid flowcharts, sequence, state, class and ER diagrams, pies, gantt charts and timelines, laid out in box-drawing characters | No |
 | `runtime/` | Session state: the scene clock, the live feed and stream pacing, the HUD, what is on screen | No |
 | `features/` | Hooks: lifecycle and clocks, telemetry, the stream, the chat skin, the pane | Yes |
 
