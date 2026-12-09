@@ -17,6 +17,7 @@ export const SHIMMER_COLUMNS = 28
 const IDLE_FRAME_EVERY = 4
 const MODE_SYNC_MS = 60_000
 const THREAT_COOLDOWN_MS = 20_000
+const STALL_CHECK_MS = 5000
 
 /** What the loops may do to the engine. */
 export type Ports = {
@@ -28,6 +29,7 @@ export type Ports = {
   publishThreat: () => void
   clearAlert: () => void
   syncMode: () => void
+  toast: (text: string) => void
 }
 
 export function startLoops(io: Ports, ctx: Context): void {
@@ -101,4 +103,10 @@ export function startLoops(io: Ports, ctx: Context): void {
   })
 
   io.every(MODE_SYNC_MS, io.syncMode)
+
+  // A call running far past what calls like it usually take is named once; its wait on the person is not its run.
+  io.every(STALL_CHECK_MS, () => {
+    const t = Date.now()
+    for (const text of ctx.stalls.check(t, id => ctx.asks.waiting(id, t))) io.toast(text)
+  })
 }

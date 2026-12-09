@@ -34,13 +34,19 @@ export type Stats = {
   slow?: Mark[]
   /** The session's costliest turns, costliest first: when each began, what it cost, the prompt that opened it and its calls (absent in stats from before 0.11.0). */
   costly?: { at: number; usd: number; prompt: string; ops: number }[]
+  /** The session's cost split by what each model step did, the model that answered, and the loop it ran in (absent until a step's cost was counted, from 0.12.0). */
+  spend?: { kinds: Record<string, number>; models: Record<string, number>; loops: Record<string, number> }
+  /** The test suites run: how many, how many passed, and the latest few in order (absent until one ran, from 0.12.0). */
+  tests?: { runs: number; passed: number; recent: { at: number; ok: boolean; cmd: string }[] }
+  /** Each change of the threat level, oldest first, for the replay (absent until it first changed, from 0.12.0). */
+  trail?: { at: number; level: number }[]
   /** When the session began (absent in stats from before 0.7.1). */
   startedAt?: number
   turnStartedAt: number | null
 }
 
 /** Which total the pane lists under the totals row. */
-export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | 'costly' | null
+export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | 'costly' | 'spend' | null
 
 export type Reserves = {
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]
@@ -73,6 +79,8 @@ declare module 'claude-code' {
       mode: 'light' | 'dark'
       turns: TurnRecord[]
       inspect: Inspect
+      /** The replay's cursor, a line of the log; null when the pane shows the live log. */
+      replay: number | null
     }
   }
 }

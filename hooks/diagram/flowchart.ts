@@ -31,7 +31,7 @@ const TEXT_OPEN = /^([<xo])?(--|==|-\.)\s+/
 const TEXT_CLOSE = /\s(-{2,}[>xo]|-{3,}|={2,}[>xo]|={3,}|\.+-[>xo]?)(?=\s|[\p{L}\p{N}_"]|$)/u
 
 // A label as written: quotes, markdown strings and entities off; <br> splits it into lines.
-function labelLines(raw: string): string[] {
+export function labelLines(raw: string): string[] {
   return raw
     .trim()
     .replace(/^"([\s\S]*)"$/, '$1')

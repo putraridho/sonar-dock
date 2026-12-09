@@ -5,6 +5,12 @@ import { isCall, isCompaction, ruleWith } from '../../domain/calls'
 import { churnText } from '../../domain/churn'
 import { compactNote } from '../../domain/forecast'
 import { warmth } from '../../domain/heat'
+import { LEVEL_BARS, levelsOf, spike, stripWindow } from '../../domain/replay'
+import type { Trail } from '../../domain/replay'
+import { spendRows } from '../../domain/spend'
+import type { Spend } from '../../domain/spend'
+import { testNote } from '../../domain/tests'
+import type { TestPulse } from '../../domain/tests'
 import { TOOLS, asToolKind } from '../../domain/tools'
 import { ALERT_LEVEL, threatName } from '../../domain/threat'
 import { roughly, untilReset, windowName } from '../../domain/usage'
@@ -97,7 +103,7 @@ export function linesThatFit(list: readonly LogLine[], rows: number, width: numb
   return shown
 }
 
-export function ActivityLog({ ui, C, T, lines, width, motion }: Section & { lines: LogLine[]; width: number; motion: Motion }) {
+export function ActivityLog({ ui, C, T, lines, width, motion, focusId }: Section & { lines: LogLine[]; width: number; motion: Motion; /** The replay's line, marked. */ focusId?: string }) {
   const { Box } = ui
   if (lines.length === 0) return <T color={C.mute}>Nothing yet</T>
   const marks = { run: { glyph: '◌', color: C.amber }, err: { glyph: '✗', color: C.red }, ok: { glyph: '✓', color: C.accent } }
@@ -126,7 +132,7 @@ export function ActivityLog({ ui, C, T, lines, width, motion }: Section & { line
         return (
           <Box flexDirection="row" width={width}>
             <Box width={TIME_W} flexShrink={0}>
-              <T color={C.mute}>{clock(line.at).slice(0, 5)}</T>
+              <T color={line.id === focusId ? C.hi : C.mute} bold={line.id === focusId}>{line.id === focusId ? `▶${clock(line.at).slice(0, 5)}` : clock(line.at).slice(0, 5)}</T>
             </Box>
             <Box width={MARK_W} flexShrink={0}>
               <T color={mixHex(C.screen, mark.color, enter)}>{mark.glyph}</T>
@@ -160,6 +166,7 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
     { k: 'errors', n: stats.errors, word: noun(stats.errors, 'error'), isAlarm: stats.errors > 0 },
     ...(stats.slow?.length ? [{ k: 'slow' as const, n: stats.slow.length, word: `slowest ${duration(stats.slow[0]!.ms ?? 0)}`, isAlarm: false }] : []),
     ...(stats.costly?.length ? [{ k: 'costly' as const, n: stats.costly.length, word: `priciest $${stats.costly[0]!.usd.toFixed(2)}`, isAlarm: false }] : []),
+    ...(spendRows(stats.spend, 1).length > 0 ? [{ k: 'spend' as const, n: 1, word: 'spend', isAlarm: false }] : []),
   ] as const
   return (
     <Box flexDirection="row" flexWrap="wrap">
@@ -174,7 +181,7 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
         ) : (
           <Box marginRight={2}>
             <Button key={`total:${t.k}`} plain onPress={() => onToggle(t.k)}>
-              {`${t.k === 'slow' || t.k === 'costly' ? '' : `${t.n} `}${t.word} ${open === t.k ? '▾' : '▸'}`}
+              {`${t.k === 'slow' || t.k === 'costly' || t.k === 'spend' ? '' : `${t.n} `}${t.word} ${open === t.k ? '▾' : '▸'}`}
             </Button>
             {t.isAlarm && <T color={C.red}>{' !'}</T>}
           </Box>
@@ -296,6 +303,7 @@ export function Inspector({ ui, C, T, stats, open, width }: Section & { stats: S
   const { Box } = ui
   if (open === null) return null
   if (open === 'files' && stats.files.length > 0) return <Heat ui={ui} C={C} T={T} stats={stats} width={width} />
+  if (open === 'spend') return <SpendList ui={ui} C={C} T={T} spend={stats.spend} width={width} />
   const { rows, more } = inspected(stats, open)
   if (rows.length === 0) return <T color={C.mute}>Calls from before this update were not recorded</T>
   return (
@@ -336,4 +344,120 @@ export function Inspector({ ui, C, T, stats, open, width }: Section & { stats: S
 // A path that does not fit keeps its end: the file name matters more than the folders above it.
 function tailOf(text: string, width: number): string {
   return text.length <= width || width < 4 ? text : `…${text.slice(text.length - width + 1)}`
+}
+
+/** A spend row's columns: its group, its name, its bar, its cost. */
+const SPEND_GROUP_W = 7
+const SPEND_NAME_W = 13
+const SPEND_BAR = 12
+const SPEND_GROUPS = { kind: 'tool', model: 'model', loop: 'loop' } as const
+
+// Where the money went: each kind of step, then the models and loops where there are two or more,
+// each with a bar of its share of the group and what it cost (an estimate, see domain/spend).
+export function SpendList({ ui, C, T, spend, width }: Section & { spend: Spend | undefined; width: number }) {
+  const { Box } = ui
+  const rows = spendRows(spend, INSPECT_ROWS)
+  if (rows.length === 0) return <T color={C.mute}>No spend counted yet</T>
+  const totals = { kind: 0, model: 0, loop: 0 }
+  for (const r of Object.values(spend?.kinds ?? {})) totals.kind += r
+  for (const r of Object.values(spend?.models ?? {})) totals.model += r
+  for (const r of Object.values(spend?.loops ?? {})) totals.loop += r
+  return (
+    <Box flexDirection="column" width={width}>
+      {rows.map((r, i) => {
+        const share = totals[r.group] > 0 ? r.usd / totals[r.group] : 0
+        const fill = Math.max(1, Math.round(share * SPEND_BAR))
+        const isFirst = i === 0 || rows[i - 1]!.group !== r.group
+        const color = r.group === 'model' ? C.accent : C.tool(r.kind)
+        return (
+          <Box flexDirection="row" width={width}>
+            <Box width={SPEND_GROUP_W} flexShrink={0}>
+              <T color={C.mute}>{isFirst ? SPEND_GROUPS[r.group] : ''}</T>
+            </Box>
+            <Box width={SPEND_NAME_W} flexShrink={0}>
+              <T color={C.ink}>{tailOf(r.name, SPEND_NAME_W - 1)}</T>
+            </Box>
+            <Box width={SPEND_BAR + 1} flexShrink={0}>
+              <T color={color}>{'█'.repeat(fill)}</T>
+              <T color={C.track}>{'█'.repeat(SPEND_BAR - fill)}</T>
+            </Box>
+            <Box width={SLOW_W} flexShrink={0}>
+              <T color={C.amber}>{`$${r.usd.toFixed(2)}`}</T>
+            </Box>
+            <T color={C.mute}>{`${Math.round(share * 100)}%`}</T>
+          </Box>
+        )
+      })}
+    </Box>
+  )
+}
+
+// The test pulse: a dot per recent run, green for a pass and red for a failure, and the streak.
+export function TestsLine({ ui, C, T, pulse }: Section & { pulse: TestPulse | undefined }) {
+  const { Box } = ui
+  if (!pulse || pulse.runs === 0) return null
+  return (
+    <Box flexDirection="row">
+      <Box width={LABEL_W} flexShrink={0}>
+        <T color={C.mute}>Tests</T>
+      </Box>
+      {pulse.recent.map(r => (
+        <T color={r.ok ? C.accent : C.red}>{r.ok ? '●' : '✗'}</T>
+      ))}
+      <T color={pulse.recent.at(-1)?.ok === false ? C.red : C.mute}>{`  ${testNote(pulse)}`}</T>
+    </Box>
+  )
+}
+
+/** Rows the replay takes besides its log lines: its header, the strip, the caret, the threat. */
+export const REPLAY_CHROME = 4
+
+// The replay: the log as a strip, a bar per line as tall as the threat then, the cursor under it;
+// the threat at the cursor; and the log up to the cursor's line. ◀◀ and ▶▶ jump between spikes
+// (the threat rising, or a failure), ◀ and ▶ step a line, ✕ goes back to the live feed.
+export function Replay({ ui, C, T, lines, trail, cursor, width, rows, motion, onMove, onClose }: Section & { lines: LogLine[]; trail: Trail | undefined; cursor: number; width: number; rows: number; motion: Motion; onMove: (to: number) => void; onClose: () => void }) {
+  const { Box, Button } = ui
+  if (lines.length === 0) {
+    return (
+      <Box flexDirection="row">
+        <T color={C.mute}>Nothing to replay  </T>
+        <Button key="replay:close" plain onPress={onClose}>✕</Button>
+      </Box>
+    )
+  }
+  const at = Math.max(0, Math.min(lines.length - 1, cursor))
+  const line = lines[at]!
+  const levels = levelsOf(lines, trail)
+  const level = levels[at] ?? 0
+  const { from, to } = stripWindow(lines.length, at, width)
+  const step = (to: number) => () => onMove(Math.max(0, Math.min(lines.length - 1, to)))
+  return (
+    <Box flexDirection="column" width={width}>
+      <Box flexDirection="row" width={width}>
+        <Box flexGrow={1}>
+          <T color={C.mute} bold>Replay</T>
+          <T color={C.mute}>{`  ${clock(line.at)} · ${at + 1}/${lines.length}`}</T>
+        </Box>
+        <Button key="replay:back-spike" plain onPress={step(spike(lines, levels, at, -1))}>◀◀</Button>
+        <T> </T>
+        <Button key="replay:back" plain onPress={step(at - 1)}>◀</Button>
+        <T> </T>
+        <Button key="replay:next" plain onPress={step(at + 1)}>▶</Button>
+        <T> </T>
+        <Button key="replay:next-spike" plain onPress={step(spike(lines, levels, at, 1))}>▶▶</Button>
+        <T>  </T>
+        <Button key="replay:close" plain onPress={onClose}>✕</Button>
+      </Box>
+      <Box flexDirection="row" width={width}>
+        {lines.slice(from, to).map((l, j) => {
+          const i = from + j
+          const color = i === at ? C.hi : l.state === 'err' ? C.red : isCompaction(l) ? C.mute : isCall(l) ? C.tool(asToolKind(l.kind)) : C.accent
+          return <T color={color}>{LEVEL_BARS[levels[i] ?? 0] ?? '▁'}</T>
+        })}
+      </Box>
+      <T color={C.hi}>{`${' '.repeat(at - from)}▲`}</T>
+      <ThreatLine ui={ui} C={C} T={T} level={level} danger={null} />
+      <ActivityLog ui={ui} C={C} T={T} lines={linesThatFit(lines.slice(0, at + 1), Math.max(2, rows - REPLAY_CHROME), width)} width={width} motion={motion} focusId={line.id} />
+    </Box>
+  )
 }

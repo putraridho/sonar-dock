@@ -14,7 +14,7 @@ import { BOOT_DONE, INITIAL } from '../../runtime/state'
 import { Boot } from './boot'
 import { screenText } from './kit'
 import type { PaneUi } from './kit'
-import { ActivityLog, INSPECT_ROWS, Inspector, Roster, ThreatLine, Totals, Usage, gaugesOf, linesThatFit, rosterHeight } from './sections'
+import { ActivityLog, INSPECT_ROWS, Inspector, Replay, Roster, TestsLine, ThreatLine, Totals, Usage, gaugesOf, linesThatFit, rosterHeight } from './sections'
 
 // State this file reads or writes.
 const log = atom({ plugin: 'sonar-dock', key: 'log' } as const, INITIAL.log)
@@ -26,6 +26,7 @@ const now = atom({ plugin: 'sonar-dock', key: 'now' } as const, INITIAL.now)
 const mode = atom({ plugin: 'sonar-dock', key: 'mode' } as const, INITIAL.mode)
 const reserves = atom({ plugin: 'sonar-dock', key: 'reserves' } as const, INITIAL.reserves)
 const inspect = atom({ plugin: 'sonar-dock', key: 'inspect' } as const, INITIAL.inspect)
+const replay = atom({ plugin: 'sonar-dock', key: 'replay' } as const, INITIAL.replay)
 
 /** Rows the dashboard needs besides the radar and the log. */
 const CHROME_ROWS = 21
@@ -55,6 +56,7 @@ export function installPane(on: On, { motion, scene, surfaces, hud, pace, foreca
     const list = await read($, log)
     const res = await read($, reserves)
     const open = await read($, inspect)
+    const cursor = await read($, replay)
 
     const size = radarSize(width)
     let radar = <T color={C.mute}>The radar draws in the terminal.</T>
@@ -67,7 +69,9 @@ export function installPane(on: On, { motion, scene, surfaces, hud, pace, foreca
     const isEngaged = s.turnStartedAt !== null
     const roster = agents.roster(t)
     // An open list and the roster take their rows from the activity log.
-    const logRows = Math.max(MIN_LOG_ROWS, (e.viewport?.rows ?? 40) - size.rows - CHROME_ROWS - (open === null ? 0 : INSPECT_ROWS + 1) - rosterHeight(roster))
+    const hasTests = (s.tests?.runs ?? 0) > 0
+    const logRows = Math.max(MIN_LOG_ROWS, (e.viewport?.rows ?? 40) - size.rows - CHROME_ROWS - (open === null ? 0 : INSPECT_ROWS + 1) - rosterHeight(roster) - (hasTests ? 1 : 0))
+    const { Button } = ui
 
     return (
       <Box flexDirection="column" backgroundColor={C.screen} paddingX={2} paddingY={1}>
@@ -81,6 +85,7 @@ export function installPane(on: On, { motion, scene, surfaces, hud, pace, foreca
         {rule}
         {blank}
         <ThreatLine ui={ui} C={C} T={T} level={level} danger={danger} />
+        <TestsLine ui={ui} C={C} T={T} pulse={s.tests} />
         {blank}
         <T color={C.mute} bold>Usage</T>
         <Usage ui={ui} C={C} T={T} gauges={gaugesOf(res, t, kind => pace.fullIn(kind, t), forecast.turnsLeft(res.contextPercent))} width={width} mode={m} motion={motion} />
@@ -89,8 +94,23 @@ export function installPane(on: On, { motion, scene, surfaces, hud, pace, foreca
         {blank}
         <Roster ui={ui} C={C} T={T} roster={roster} width={width} />
         {roster.length > 0 && blank}
-        <T color={C.mute} bold>Activity</T>
-        <ActivityLog ui={ui} C={C} T={T} lines={linesThatFit(list, logRows, width)} width={width} motion={motion} />
+        {cursor === null ? (
+          <Box flexDirection="row" width={width}>
+            <Box flexGrow={1}>
+              <T color={C.mute} bold>Activity</T>
+            </Box>
+            {list.length > 1 && (
+              <Button key="replay:open" plain onPress={() => void update($, replay, () => list.length - 1)}>
+                replay ▸
+              </Button>
+            )}
+          </Box>
+        ) : null}
+        {cursor === null ? (
+          <ActivityLog ui={ui} C={C} T={T} lines={linesThatFit(list, logRows, width)} width={width} motion={motion} />
+        ) : (
+          <Replay ui={ui} C={C} T={T} lines={list} trail={s.trail} cursor={cursor} width={width} rows={logRows + 1} motion={motion} onMove={to => void update($, replay, () => to)} onClose={() => void update($, replay, () => null)} />
+        )}
         {blank}
         {rule}
         <Totals ui={ui} C={C} T={T} stats={s} open={open} onToggle={k => void update($, inspect, cur => (cur === k ? null : k))} />

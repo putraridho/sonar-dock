@@ -1,7 +1,10 @@
 // Mermaid in a reply: the fenced blocks picked out of the markdown, and each drawn in cells
 // where its kind is one Sonar Dock draws (flowcharts, sequence, state, class and ER diagrams,
-// pies, gantt charts, timelines, mindmaps, user journeys, xy charts, git graphs and quadrant charts).
+// pies, gantt charts, timelines, mindmaps, user journeys, xy charts, git graphs, quadrant charts,
+// block diagrams, requirement diagrams, C4 diagrams and sankeys).
 
+import { drawBlocks, parseBlocks } from './block'
+import { parseC4 } from './c4'
 import { rowWidth } from './canvas'
 import type { Rows } from './canvas'
 import { parseClasses } from './classes'
@@ -14,6 +17,8 @@ import { drawJourney, parseJourney } from './journey'
 import { drawMindmap, parseMindmap } from './mindmap'
 import { drawPie, parsePie } from './pie'
 import { drawQuadrantChart, parseQuadrantChart } from './quadrant'
+import { parseRequirements } from './requirement'
+import { drawSankey, parseSankey } from './sankey'
 import { drawSequence, parseSequence } from './sequence'
 import { parseState } from './state'
 import { drawTimeline, parseTimeline } from './timeline'
@@ -32,6 +37,7 @@ export function drawMermaid(source: string, columns = Infinity): { title: string
     ['state', parseState],
     ['class', parseClasses],
     ['er', parseEr],
+    ['requirement', parseRequirements],
   ]
   for (const [title, parse] of charts) {
     const chart = parse(source)
@@ -55,6 +61,12 @@ export function drawMermaid(source: string, columns = Infinity): { title: string
   if (git) return { title: 'git', rows: drawGitGraph(git, columns) }
   const quadrant = parseQuadrantChart(source)
   if (quadrant) return { title: quadrant.title ? `quadrant · ${quadrant.title}` : 'quadrant', rows: drawQuadrantChart(quadrant, columns) }
+  const block = parseBlocks(source)
+  if (block) return { title: 'block', rows: drawBlocks(block, columns) }
+  const c4 = parseC4(source)
+  if (c4) return { title: c4.title ? `c4 · ${c4.title}` : 'c4', rows: fitted(c4, columns) }
+  const sankey = parseSankey(source)
+  if (sankey) return { title: 'sankey', rows: drawSankey(sankey, columns) }
   return null
 }
 

@@ -43,19 +43,48 @@ export function detectThreat(command: string): string | null {
   return match(COMMANDS, command)?.name ?? null
 }
 
-// What a call threatens: its command, the file it writes, or a message it sends out.
-export function threatOf(tool: string, input: unknown): Threat | null {
+// What a call threatens: its command, the file it writes, or a message it sends out; then the
+// person's own rules (see customMatch), each a red alert.
+export function threatOf(tool: string, input: unknown, rules: readonly string[] = []): Threat | null {
   const field = (key: string) => {
     const v = input !== null && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined
     return typeof v === 'string' ? v : undefined
   }
-  if (tool === 'Bash') return match(COMMANDS, field('command') ?? '')
-  if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') return match(FILES, field('file_path') ?? field('notebook_path') ?? '')
-  if (tool.startsWith('mcp__')) {
-    const name = tool.split('__')[2] ?? ''
-    return OUTBOUND.test(name) && !/draft/i.test(name) ? { name: 'OUTBOUND MESSAGE', step: NOTICE_STEP } : null
+  const isEdit = tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit'
+  const builtIn = tool === 'Bash' ? match(COMMANDS, field('command') ?? '') : isEdit ? match(FILES, field('file_path') ?? field('notebook_path') ?? '') : tool.startsWith('mcp__') ? outbound(tool) : null
+  if (builtIn !== null && builtIn.step >= DANGER_STEP) return builtIn
+  const text = tool === 'Bash' ? (field('command') ?? '') : isEdit ? (field('file_path') ?? field('notebook_path') ?? '') : tool
+  const rule = rules.find(r => customMatch(r, text))
+  return rule === undefined ? builtIn : { name: `RULE ▸ ${ruleLabel(rule)}`, step: DANGER_STEP }
+}
+
+function outbound(tool: string): Threat | null {
+  const name = tool.split('__')[2] ?? ''
+  return OUTBOUND.test(name) && !/draft/i.test(name) ? { name: 'OUTBOUND MESSAGE', step: NOTICE_STEP } : null
+}
+
+// A rule written /like this/i is a regular expression; any other is text found anywhere, in any case.
+export function ruleRegex(rule: string): RegExp | null {
+  const m = /^\/(.+)\/([a-z]*)$/.exec(rule)
+  if (!m) return null
+  try {
+    return new RegExp(m[1]!, m[2]!.replace(/[gy]/g, ''))
+  } catch {
+    return null
   }
-  return null
+}
+
+// Whether the person's rule matches a call's text: the command, the file path, or the tool's name.
+export function customMatch(rule: string, text: string): boolean {
+  if (text === '') return false
+  const re = ruleRegex(rule)
+  return re !== null ? re.test(text) : text.toLowerCase().includes(rule.toLowerCase())
+}
+
+// A rule as the alert names it: upper case, cut to a length the status line can carry.
+function ruleLabel(rule: string): string {
+  const label = rule.toUpperCase()
+  return label.length > 32 ? `${label.slice(0, 31)}…` : label
 }
 
 const LEVELS = ['NOMINAL', 'GUARDED', 'ELEVATED', 'HIGH', 'CRITICAL', 'CRITICAL'] as const

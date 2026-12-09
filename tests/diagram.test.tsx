@@ -510,8 +510,8 @@ describe('a reply with mermaid', () => {
   test('splits into words and diagrams; a kind it cannot draw stays markdown', async () => {
     const parts = splitMermaid(fence('graph TD\n  A --> B'))
     expect(parts.map(p => p.kind)).toEqual(['markdown', 'diagram', 'markdown'])
-    const sankey = fence('sankey-beta\n\n  Coal,Power,40\n  Power,Homes,30')
-    expect(splitMermaid(sankey)).toEqual([{ kind: 'markdown', text: sankey }])
+    const packet = fence('packet-beta\n  0-15: "Source Port"\n  16-31: "Destination Port"')
+    expect(splitMermaid(packet)).toEqual([{ kind: 'markdown', text: packet }])
   })
 
   test('keeps the skin and draws the diagram in place of the code block', async ($, on) => {

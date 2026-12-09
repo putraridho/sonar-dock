@@ -2,6 +2,22 @@
 
 What changed in each version of Sonar Dock, newest first.
 
+## 0.12.0 — 2026-12-09
+
+The dock learns your habits, counts the cost, and replays the watch.
+
+- Tune: calls you approve at a permission prompt are counted across sessions by the allow rule that would cover them, and `/sonar tune` lists the ones approved three times or more with a settings snippet to paste; compound or broad commands, edits and alert calls are never suggested. `/sonar tune clear` forgets the counts, and the debrief says when there are rules to add.
+- Where the money went: the pane's totals gain a `spend ▸` entry that splits the session's cost by the kind of tool each model step called (or the reply it wrote), and by model and by subagent where there are two or more; the debrief names the top three. An estimate: each step is charged what the session's total rose by while it ran.
+- `/sonar compare` sets this session beside the last one and the week's average (cost, length, turns, actions, edits, errors, lines changed), with how far it is from the average.
+- `/sonar history` adds each session's lines changed and a sparkline of the shown sessions' cost; `/sonar history export` (or `export json`) writes the kept sessions to a file in the working directory, never overwriting one.
+- Your own guard rules: `/sonar guard add terraform apply` (or a `/regex/`) makes a command, file path or tool that matches a red alert, held for your approval with guard on; `/sonar guard remove` and `/sonar guard rules` manage them, kept across sessions.
+- Replay: the activity log's `replay ▸` (or `/sonar replay`) steps back through the log with the threat level as it stood at each line; `◀◀` and `▶▶` jump between spikes.
+- Test pulse: shell commands that run tests are tracked in a Tests row under the threat, a dot per recent run and the streak; three failing suites in a row raise the threat. The debrief counts the runs.
+- Stalls: a call running far past what calls like it usually take is named once in a toast, `⏳ STALL ▸ npm test has run 4m 0s, usually 20s`; a wait for your permission does not count.
+- Weekly budget: `/sonar budget week 20` sets a ceiling on the last seven days' spend across sessions, warned at 80% and at the limit, and shown in the debrief.
+- Sounds play on Linux and WSL (through `paplay` or `aplay`) and on Windows, not only on macOS.
+- More diagrams: block diagrams (`block-beta`) as a grid of boxes with their links listed below; requirement diagrams, each requirement and element a box with its fields, relations labelled; C4 diagrams (`C4Context` and the rest), each element tagged by its kind, boundaries noted in each box; sankey diagrams (`sankey-beta`) as a row per flow with a bar for its value.
+
 ## 0.11.0 — 2026-12-09
 
 The dock stands guard, sounds off, and remembers.

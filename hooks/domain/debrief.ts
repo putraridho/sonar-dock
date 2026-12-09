@@ -5,6 +5,8 @@ import { spendOf } from './budget'
 import { churnText } from './churn'
 import { clip } from './costly'
 import { warmth } from './heat'
+import { spendLine } from './spend'
+import { testsLine } from './tests'
 import { threatName } from './threat'
 import { TOOLS, asToolKind } from './tools'
 import { clock, duration, plural } from '../text/format'
@@ -23,8 +25,12 @@ export function watchStart(s: Stats, log: readonly { at: number }[], loadedAt: n
   return Math.min(s.startedAt ?? loadedAt, loadedAt, ...log.map(l => l.at), ...[...(s.edited ?? []), ...(s.failed ?? [])].map(m => m.at))
 }
 
-// The headline, then the counts, the calls by kind (most first), and what it cost (against the budget, if one is set).
-export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, budgetUsd: number | null = null): string[] {
+/** What the debrief adds from outside the session's stats: the weekly budget, and the tune note. */
+export type DebriefExtra = { week?: { spent: number; budget: number } | null; tune?: string | null }
+
+// The headline, then the counts, the calls by kind (most first), where the money went, the tests,
+// and what it cost (against the budgets, if any are set).
+export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, budgetUsd: number | null = null, extra: DebriefExtra = {}): string[] {
   const head = `DEBRIEF ▸ ${watchLength(watchMs)} on watch`
   if (s.ops === 0 && s.turns === 0) return [head, 'No contacts this session.']
   const counts = [plural(s.turns, 'turn'), plural(s.ops, 'action'), plural(s.edits, 'edit'), `${plural(s.files.length, 'file')} touched`]
@@ -39,8 +45,9 @@ export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, 
   const longest = s.slow?.[0]
   const priciest = s.costly?.[0]
   const close = [`peak threat ${threatName(s.peak ?? 0).toLowerCase()}`]
-  if (costUsd !== null) close.push(spendOf(costUsd, budgetUsd))
-  return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), ...(longest?.ms ? [`longest ${duration(longest.ms)} ▸ ${longest.tool} ${longest.detail}`] : []), ...(priciest ? [priciestLine(priciest)] : []), close.join(' · ')]
+  if (costUsd !== null) close.push(spendOf(costUsd, budgetUsd, extra.week ?? null))
+  const optional = [spendLine(s.spend), testsLine(s.tests), extra.tune ?? null].filter((l): l is string => l !== null)
+  return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), ...(longest?.ms ? [`longest ${duration(longest.ms)} ▸ ${longest.tool} ${longest.detail}`] : []), ...(priciest ? [priciestLine(priciest)] : []), ...optional, close.join(' · ')]
 }
 
 /** A prompt is quoted in the debrief to this many characters. */

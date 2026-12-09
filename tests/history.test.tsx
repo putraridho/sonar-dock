@@ -106,16 +106,21 @@ describe('the session history', () => {
     const a = entry({ id: 'a', at: new Date(2026, 11, 8, 9, 0).getTime() })
     const b = entry({ id: 'b', at: new Date(2026, 11, 9, 14, 5).getTime() })
     const lines = historyLines([a, b], NOW)
-    expect(lines.length).toBe(4)
+    expect(lines.length).toBe(5)
     expect(lines[0]).toBe('HISTORY ▸ 2 sessions')
     expect(lines[1]).toMatch(/^Dec 09 14:05 · /)
     expect(lines[2]).toMatch(/^Dec 08 09:00 · /)
     expect(lines[3]).toMatch(/^This week: 2 sessions · /)
+    // Two sessions with a cost: a sparkline of it, oldest first (both the same here, so both full).
+    expect(lines[4]).toBe('Cost ██ oldest to newest')
     const many = Array.from({ length: 14 }, (_, i) => entry({ id: `s${i}`, at: NOW - i * HOUR }))
     const long = historyLines(many, NOW)
-    expect(long.length).toBe(1 + 10 + 1 + 1)
-    expect(long.at(-2)).toBe('+ 4 older')
-    expect(long.at(-1)).toMatch(/^This week: 14 sessions/)
+    expect(long.length).toBe(1 + 10 + 1 + 1 + 1)
+    expect(long.at(-3)).toBe('+ 4 older')
+    expect(long.at(-2)).toMatch(/^This week: 14 sessions/)
+    expect(long.at(-1)).toMatch(/^Cost [▁-█]{10} oldest to newest$/)
+    // Without two costs there is no sparkline.
+    expect(historyLines([a, entry({ id: 'c', usd: null })], NOW).some(l => l.startsWith('Cost'))).toBe(false)
   })
 })
 
@@ -132,7 +137,9 @@ describe('/sonar history and the kept sessions', () => {
     expect(lines[0]).toBe('HISTORY ▸ 2 sessions')
     expect(lines[1]).toBe('Dec 09 09:30 · 1h 12m · 14 turns · 212 actions · $3.40 · peak elevated')
     expect(lines[2]).toMatch(/^Nov 19 09:30 · /)
-    expect(lines.at(-1)).toMatch(/^This week: /)
+    expect(lines.at(-2)).toMatch(/^This week: /)
+    // $1.50 then $3.40: low, then high.
+    expect(lines.at(-1)).toBe('Cost ▁█ oldest to newest')
   })
 
   test('with nothing kept it says so, and a session in progress is listed before it ends', async ($, on) => {

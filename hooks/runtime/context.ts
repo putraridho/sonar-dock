@@ -1,5 +1,6 @@
 // Everything the features share, made once per module load and handed to each.
 
+import { WEEK_LABEL } from '../domain/budget'
 import { Motion } from '../motion/motion'
 import { Agents } from './agents'
 import { Appearance } from './appearance'
@@ -14,6 +15,8 @@ import { ContextForecast } from './forecast'
 import { Pace } from './pace'
 import { Scene } from './scene'
 import { SoundBoard } from './sound'
+import { SpendMeter, WeekSpend } from './spend'
+import { StallWatch } from './stall'
 import { FailureStreaks } from './streaks'
 import { Surfaces } from './surfaces'
 
@@ -40,6 +43,13 @@ export type Context = {
   readonly streaks: FailureStreaks
   /** Time each call spent waiting on the person to allow it, kept out of its duration. */
   readonly asks: PermissionAsks
+  /** The calls in flight, watched for stalls. */
+  readonly stalls: StallWatch
+  /** The running cost, charged to each model step as it ends. */
+  readonly spend: SpendMeter
+  /** The weekly budget, and what the week spent before this session. */
+  readonly weekBudget: BudgetWatch
+  readonly week: WeekSpend
   /** When this module loaded: a reload loads it again, so the session's start is kept in its stats. */
   readonly startedAt: number
   /** The session's cost when the current turn began. */
@@ -65,6 +75,10 @@ export function createContext(): Context {
     forecast: new ContextForecast(),
     streaks: new FailureStreaks(),
     asks: new PermissionAsks(),
+    stalls: new StallWatch(),
+    spend: new SpendMeter(),
+    weekBudget: new BudgetWatch(WEEK_LABEL),
+    week: new WeekSpend(),
     startedAt: Date.now(),
     turn: { costAtStart: null },
   }

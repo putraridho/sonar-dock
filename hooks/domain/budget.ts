@@ -29,10 +29,20 @@ export function budgetLine(spent: number, budget: number): BudgetLine {
   return spent >= budget ? 100 : spent >= budget * 0.8 ? 80 : 0
 }
 
-// "$5.12 of $5.00 spent", and at the early line, its share too.
-export function budgetWarning(line: Exclude<BudgetLine, 0>, spent: number, budget: number): string {
+// "$5.12 of $5.00 spent", and at the early line, its share too; `label` names which budget.
+export function budgetWarning(line: Exclude<BudgetLine, 0>, spent: number, budget: number, label = 'BUDGET'): string {
   const share = line === 100 ? '' : ` (${Math.round((spent / budget) * 100)}%)`
-  return `⚠ BUDGET ▸ ${usd(spent)} of ${usd(budget)} spent${share}`
+  return `⚠ ${label} ▸ ${usd(spent)} of ${usd(budget)} spent${share}`
+}
+
+/** The store key of the weekly budget. */
+export const WEEK_BUDGET_KEY = 'budget-week'
+export const WEEK_LABEL = 'WEEK BUDGET'
+
+// What /sonar budget week answers, after its name: the weekly budget and the last seven days' spend.
+export function weekReport(budget: number | null, spent: number): string {
+  if (budget === null) return 'none set. /sonar budget week <amount> sets one for the last seven days, across sessions.'
+  return `${usd(spent)} of ${usd(budget)} spent in the last seven days (${Math.round((spent / budget) * 100)}%).`
 }
 
 // What /sonar budget answers, after its name: the budget and the spend so far.
@@ -42,7 +52,9 @@ export function budgetReport(budget: number | null, spent: number | null): strin
   return `${usd(spent)} of ${usd(budget)} spent (${Math.round((spent / budget) * 100)}%).`
 }
 
-// The debrief's cost: "$3.20", or "$3.20 of $5.00" under a budget.
-export function spendOf(spent: number, budget: number | null): string {
-  return budget === null ? usd(spent) : `${usd(spent)} of ${usd(budget)}`
+// The debrief's cost: "$3.20", or "$3.20 of $5.00" under a budget; and under a weekly budget,
+// "week $12.30 of $20.00" after it.
+export function spendOf(spent: number, budget: number | null, week: { spent: number; budget: number } | null = null): string {
+  const session = budget === null ? usd(spent) : `${usd(spent)} of ${usd(budget)}`
+  return week === null ? session : `${session} · week ${usd(week.spent)} of ${usd(week.budget)}`
 }

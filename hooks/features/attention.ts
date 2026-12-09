@@ -22,7 +22,7 @@ export function installAttention(on: On, ctx: Context): void {
   // attention logic below sees the verdict as finally given.
   on('tool.check', async ($, e, next) => {
     const engine = await next(e)
-    const danger = ctx.guard.isOn ? threatOf(e.tool, e.input) : null
+    const danger = ctx.guard.isOn ? threatOf(e.tool, e.input, ctx.guard.rules) : null
     const verdict = guardVerdict(engine, danger, ctx.guard.isOn, e.approver !== undefined)
     if (e.tool_use_id === undefined || e.approver === undefined || verdict.decision !== 'ask') return verdict
     asks.begin(e.tool_use_id, Date.now())
@@ -42,7 +42,7 @@ export function installAttention(on: On, ctx: Context): void {
     const verdict = await next(e)
     if (!ctx.guard.isOn) return verdict
     try {
-      return guardVerdict(verdict, threatOf(e.tool, e.input), true, e.approver !== undefined)
+      return guardVerdict(verdict, threatOf(e.tool, e.input, ctx.guard.rules), true, e.approver !== undefined)
     } catch {
       return verdict
     }
@@ -79,7 +79,11 @@ export function installAttention(on: On, ctx: Context): void {
 function sound($: EngineInterface, ctx: Context, kind: SoundKind): void {
   try {
     const asset = ctx.sound.pick(kind, Date.now())
-    if (asset !== null) $.audio.play({ asset }).catch(() => undefined)
+    if (asset === null) return
+    // Where the engine has no player (Linux, Windows), the system's own plays the clip.
+    const command = ctx.sound.command(asset)
+    if (command !== null) $.process.run(command, { timeoutMs: 10_000 }).catch(() => undefined)
+    else $.audio.play({ asset }).catch(() => undefined)
   } catch {
     // No sound is not a failure.
   }

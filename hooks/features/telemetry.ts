@@ -13,8 +13,12 @@ import { costed, promptOf, turnCost } from '../domain/costly'
 import { watchStart } from '../domain/debrief'
 import { compactToast } from '../domain/forecast'
 import { warmed } from '../domain/heat'
-import { HISTORY_KEY, entryOf, historyOf, isActive, upserted } from '../domain/history'
+import { HISTORY_KEY, entryOf, historyOf, isActive, upserted, weekSpend } from '../domain/history'
+import { trailed } from '../domain/replay'
 import { slowed } from '../domain/slow'
+import { stallKey } from '../domain/stall'
+import { isTestCommand, testAlert, tested } from '../domain/tests'
+import { APPROVALS_KEY, approvalsOf, approved, ruleOf } from '../domain/tune'
 import { turnSound } from '../domain/sound'
 import type { SoundKind } from '../domain/sound'
 import { DANGER_STEP, FAILURE_FLOOR, threatName, threatOf } from '../domain/threat'
@@ -38,6 +42,7 @@ const ALERT_TOAST_MS = 6000
 const STATUS_DETAIL = 40
 const RECORDED_CALLS = 120
 const HISTORY_TRIES = 3
+const STORE_TRIES = 3
 
 export function installTelemetry(on: On, ctx: Context): void {
   const { scene, hud, surfaces, agents } = ctx
@@ -91,6 +96,8 @@ export function installTelemetry(on: On, ctx: Context): void {
     $.ui.status(hud.statusText(`${TOOLS[kind].tag} ${fit(detail, STATUS_DETAIL).trim()}`))
 
     const began = Date.now()
+    // Subagents and waits run as long as they need to: they are never stalled.
+    if (kind !== 'agent' && kind !== 'clock') ctx.stalls.begin(id, stallKey(e.tool, e), began)
     const ran = await next(e).finally(() => {
       surfaces.callEnded(id)
       agents.callEnded(agent, Date.now())
@@ -106,8 +113,14 @@ export function installTelemetry(on: On, ctx: Context): void {
     const mark: Mark = { at: Date.now(), tool: TOOLS[kind].tag, detail, ...(isFailed ? { reason: failureOf(ran) } : {}) }
     // A call's time is its run: the wait for the person to allow it is left out.
     const ms = Date.now() - began - ctx.asks.take(id, Date.now())
+    ctx.stalls.end(id, ms, !isFailed)
+    // A call the person was asked about and let run: its rule counts toward a suggestion.
+    const rule = ctx.asks.takeAsked(id) && ran.deny === undefined ? ruleOf(e.tool, e, ctx.guard.rules) : null
+    if (rule !== null) void countApproval($, rule)
     await update($, stats, s => ({ ...tally(s, kind, isFailed, (e as { file_path?: unknown }).file_path, mark, churnOf(e.tool, e)), slow: slowed(s.slow ?? [], { ...mark, at: began, ms }) }))
     if (isFailed) await setThreat($, ctx, Math.max(hud.level, FAILURE_FLOOR))
+    // A denied command never ran: it says nothing of the tests.
+    if (ran.deny === undefined) await notePulse($, ctx, e, isFailed, repeated !== null)
     return ran
   }).catch((_$, e, next) => next(e))
 
@@ -175,7 +188,10 @@ async function saveHistory($: EngineInterface, ctx: Context, endedId?: string): 
     const entry = entryOf(s, id, started, Date.now(), (await latestReserves($)).costUsd)
     for (let tries = 0; tries < HISTORY_TRIES; tries++) {
       const held = await $.store.get(HISTORY_KEY, { isVersioned: true })
-      const saved = await $.store.set(HISTORY_KEY, upserted(historyOf(held?.value), entry), { ifVersion: held?.version ?? 0 })
+      const list = historyOf(held?.value)
+      // The week's spend before this session, for the weekly budget, from the list as it now stands.
+      ctx.week.pastUsd = weekSpend(list, Date.now(), id, started)
+      const saved = await $.store.set(HISTORY_KEY, upserted(list, entry), { ifVersion: held?.version ?? 0 })
       if (saved?.isSet !== false) return
     }
   } catch {
@@ -186,7 +202,7 @@ async function saveHistory($: EngineInterface, ctx: Context, endedId?: string): 
 // A call that matches the threat matrix raises the level by its weight and sounds the alarm: a red
 // alert for the dangerous ones, a caution for the rest.
 async function raiseAlarm($: EngineInterface, ctx: Context, tool: string, input: unknown): Promise<void> {
-  const danger = threatOf(tool, input)
+  const danger = threatOf(tool, input, ctx.guard.rules)
   if (!danger) return
   await setThreat($, ctx, ctx.hud.level + danger.step)
   await update($, alert, () => danger.name)
@@ -203,10 +219,38 @@ async function raiseRepeat($: EngineInterface, ctx: Context, repeat: Threat): Pr
   $.ui.toast(`⚠ ${repeat.name}`, { timeoutMs: ALERT_TOAST_MS })
 }
 
-// Sets the threat level, and the session's peak with it.
+// Sets the threat level, and the session's peak and the replay's trail with it.
 async function setThreat($: EngineInterface, ctx: Context, level: number): Promise<void> {
   const set = await update($, threat, () => ctx.hud.setLevel(level))
-  await update($, stats, s => (set > (s.peak ?? 0) ? { ...s, peak: set } : s))
+  const at = Date.now()
+  await update($, stats, s => ({ ...s, peak: Math.max(set, s.peak ?? 0), trail: trailed(s.trail, at, set) }))
+}
+
+// A shell command that ran a test suite: its outcome joins the pulse, and a run of failing suites
+// raises the threat once, unless the same call already raised it as a run of failures. A command
+// sent to the background has no outcome yet, so it is left out.
+async function notePulse($: EngineInterface, ctx: Context, call: { tool: string }, isFailed: boolean, isRaised: boolean): Promise<void> {
+  if (call.tool !== 'Bash') return
+  const input = call as { command?: unknown; run_in_background?: unknown }
+  if (typeof input.command !== 'string' || input.run_in_background === true || !isTestCommand(input.command)) return
+  const command = input.command
+  const pulse = await update($, stats, s => ({ ...s, tests: tested(s.tests, Date.now(), !isFailed, command) }))
+  const alarm = testAlert(pulse.tests)
+  if (alarm && !isRaised) await raiseRepeat($, ctx, alarm)
+}
+
+// One more approval for `rule`, kept in the store, which every session shares: written only if no
+// other write came between. Best effort, like the history.
+async function countApproval($: EngineInterface, rule: string): Promise<void> {
+  try {
+    for (let tries = 0; tries < STORE_TRIES; tries++) {
+      const held = await $.store.get(APPROVALS_KEY, { isVersioned: true })
+      const saved = await $.store.set(APPROVALS_KEY, approved(approvalsOf(held?.value), rule, Date.now()), { ifVersion: held?.version ?? 0 })
+      if (saved?.isSet !== false) return
+    }
+  } catch {
+    // The counts are a nicety.
+  }
 }
 
 function tally(s: Stats, kind: ToolKind, isFailed: boolean, path: unknown, mark: Mark, churn: Churn | null = null): Stats {
@@ -247,7 +291,11 @@ function recordOf(id: string, lines: readonly LogLine[], started: number, ms: nu
 function sound($: EngineInterface, ctx: Context, kind: SoundKind): void {
   try {
     const asset = ctx.sound.pick(kind, Date.now())
-    if (asset !== null) $.audio.play({ asset }).catch(() => undefined)
+    if (asset === null) return
+    // Where the engine has no player (Linux, Windows), the system's own plays the clip.
+    const command = ctx.sound.command(asset)
+    if (command !== null) $.process.run(command, { timeoutMs: 10_000 }).catch(() => undefined)
+    else $.audio.play({ asset }).catch(() => undefined)
   } catch {
     // No sound is not a failure.
   }

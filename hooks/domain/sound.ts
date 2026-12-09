@@ -50,3 +50,16 @@ export function isAllowed(kind: SoundKind, last: { kind: SoundKind; at: number }
 export function turnSound(signals: boolean, durationMs: number): SoundKind | null {
   return signals && durationMs >= CHIRP_TURN_MS ? 'chirp' : null
 }
+
+/** Where the engine runs, as `$.session.info()` names it. */
+export type Platform = 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown'
+
+// The command that plays a clip where the engine has no player of its own, or null where the
+// engine plays it (macOS, or a session whose machine is not the person's). Linux tries PulseAudio's
+// paplay, then ALSA's aplay; Windows plays it with the system's SoundPlayer.
+export function playerCommand(platform: Platform | undefined, path: string, isRemote = false): string[] | null {
+  if (isRemote) return null
+  if (platform === 'linux' || platform === 'wsl') return ['sh', '-c', 'paplay "$1" 2>/dev/null || aplay -q "$1"', 'sonar-dock', path]
+  if (platform === 'windows') return ['powershell', '-NoProfile', '-NonInteractive', '-Command', `(New-Object Media.SoundPlayer '${path.replace(/'/g, "''")}').PlaySync()`]
+  return null
+}
