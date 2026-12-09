@@ -26,17 +26,21 @@ export type Stats = {
   /** Calls by tool kind, and the highest threat level reached (absent in stats from before 0.7.0). */
   kinds?: Record<string, number>
   peak?: number
-  /** Per file path, how often it was edited and read (absent in stats from before 0.8.0). */
-  heat?: Record<string, { e: number; r: number }>
+  /** Per file path, how often it was edited and read (absent in stats from before 0.8.0), and the lines its edits added (a) and removed (d), once counted. */
+  heat?: Record<string, { e: number; r: number; a?: number; d?: number }>
+  /** The lines the session's edits added and removed (absent until an edit has been counted). */
+  churn?: { a: number; d: number }
   /** The session's slowest calls, longest first, `at` being when each began (absent in stats from before 0.10.0). */
   slow?: Mark[]
+  /** The session's costliest turns, costliest first: when each began, what it cost, the prompt that opened it and its calls (absent in stats from before 0.11.0). */
+  costly?: { at: number; usd: number; prompt: string; ops: number }[]
   /** When the session began (absent in stats from before 0.7.1). */
   startedAt?: number
   turnStartedAt: number | null
 }
 
 /** Which total the pane lists under the totals row. */
-export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | null
+export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | 'costly' | null
 
 export type Reserves = {
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]

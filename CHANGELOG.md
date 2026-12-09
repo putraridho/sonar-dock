@@ -2,6 +2,19 @@
 
 What changed in each version of Sonar Dock, newest first.
 
+## 0.11.0 — 2026-12-09
+
+The dock stands guard, sounds off, and remembers.
+
+- Guard mode: `/sonar guard on` holds a call that matches a red alert signature (a recursive delete, a force push, a write to a key) for your approval, even where Claude Code would have let it run; a toast names it and the status line shows ⛨ GUARD. Denies stay denied, and where no one can be asked such a call is blocked with the reason. Off by default, kept across sessions.
+- Sounds: `/sonar sound on` plays a soft ping when Claude needs you, a klaxon on a red alert and a chirp after a turn of 15 seconds or more, never more than one every 1.5 seconds. Off by default, kept across sessions; macOS only.
+- Session history: each session is kept, the last 30, when it ends and as each turn completes. `/sonar history` lists them newest first, with date, length, turns, actions, cost and peak threat, then this week's total.
+- Context forecast: while the context is filling, its gauge says how many turns remain before compaction (`compact ~4 turns`), and a toast warns once at two turns or fewer; it starts over after a compaction.
+- Costliest turns: the pane's totals gain a `priciest $0.84` entry that opens the five costliest turns with their prompts, and `/sonar debrief` names the priciest one.
+- Code churn: edits count the lines they add and remove; the heat chart shows `+12 −3` beside each file, and the debrief adds the session's total, `+412 −96 lines`.
+- Git graphs (`gitGraph`): a column per branch, commits with their ids and tags, branch-offs, merges and cherry-picks.
+- Quadrant charts: a four-quadrant box with named corners, each point placed and labelled, and the axis labels.
+
 ## 0.10.0 — 2026-12-09
 
 The dock calls you back, and keeps time.

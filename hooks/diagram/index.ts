@@ -1,6 +1,6 @@
 // Mermaid in a reply: the fenced blocks picked out of the markdown, and each drawn in cells
 // where its kind is one Sonar Dock draws (flowcharts, sequence, state, class and ER diagrams,
-// pies, gantt charts, timelines, mindmaps, user journeys and xy charts).
+// pies, gantt charts, timelines, mindmaps, user journeys, xy charts, git graphs and quadrant charts).
 
 import { rowWidth } from './canvas'
 import type { Rows } from './canvas'
@@ -9,9 +9,11 @@ import { parseEr } from './er'
 import { drawFlowchart, parseFlowchart } from './flowchart'
 import type { Flowchart } from './flowchart'
 import { drawGantt, parseGantt } from './gantt'
+import { drawGitGraph, parseGitGraph } from './gitgraph'
 import { drawJourney, parseJourney } from './journey'
 import { drawMindmap, parseMindmap } from './mindmap'
 import { drawPie, parsePie } from './pie'
+import { drawQuadrantChart, parseQuadrantChart } from './quadrant'
 import { drawSequence, parseSequence } from './sequence'
 import { parseState } from './state'
 import { drawTimeline, parseTimeline } from './timeline'
@@ -49,6 +51,10 @@ export function drawMermaid(source: string, columns = Infinity): { title: string
   if (journey) return { title: journey.title ? `journey · ${journey.title}` : 'journey', rows: drawJourney(journey, columns) }
   const xy = parseXyChart(source)
   if (xy) return { title: xy.title ? `xychart · ${xy.title}` : 'xychart', rows: drawXyChart(xy, columns) }
+  const git = parseGitGraph(source)
+  if (git) return { title: 'git', rows: drawGitGraph(git, columns) }
+  const quadrant = parseQuadrantChart(source)
+  if (quadrant) return { title: quadrant.title ? `quadrant · ${quadrant.title}` : 'quadrant', rows: drawQuadrantChart(quadrant, columns) }
   return null
 }
 

@@ -23,6 +23,8 @@ export class Hud {
   readonly blips: Blip[] = []
   private threat = 0
 
+  constructor(private readonly guard: { readonly isOn: boolean } = { isOn: false }) {}
+
   get level(): number {
     return this.threat
   }
@@ -53,7 +55,7 @@ export class Hud {
 
   statusText(text = 'STANDBY'): string {
     const named = this.threat >= SHOWN_LEVEL ? ` · THREAT ${threatName(this.threat)}` : ''
-    return `◉ SONAR DOCK ▸ ${text}${named}`
+    return `◉ SONAR DOCK ▸ ${text}${named}${this.guard.isOn ? ' · ⛨ GUARD' : ''}`
   }
 }
 

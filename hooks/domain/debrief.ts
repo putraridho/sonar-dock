@@ -2,6 +2,8 @@
 
 import type { Stats } from '../../types'
 import { spendOf } from './budget'
+import { churnText } from './churn'
+import { clip } from './costly'
 import { warmth } from './heat'
 import { threatName } from './threat'
 import { TOOLS, asToolKind } from './tools'
@@ -26,6 +28,8 @@ export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, 
   const head = `DEBRIEF ▸ ${watchLength(watchMs)} on watch`
   if (s.ops === 0 && s.turns === 0) return [head, 'No contacts this session.']
   const counts = [plural(s.turns, 'turn'), plural(s.ops, 'action'), plural(s.edits, 'edit'), `${plural(s.files.length, 'file')} touched`]
+  const lines = churnText(s.churn?.a ?? 0, s.churn?.d ?? 0)
+  if (lines) counts.push(`${lines} lines`)
   if (s.errors > 0) counts.push(plural(s.errors, 'error'))
   const kinds = Object.entries(s.kinds ?? {})
     .filter(([, n]) => n > 0)
@@ -33,9 +37,18 @@ export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, 
     .slice(0, KINDS_SHOWN)
     .map(([k, n]) => `${TOOLS[asToolKind(k)].noun} ${n}`)
   const longest = s.slow?.[0]
+  const priciest = s.costly?.[0]
   const close = [`peak threat ${threatName(s.peak ?? 0).toLowerCase()}`]
   if (costUsd !== null) close.push(spendOf(costUsd, budgetUsd))
-  return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), ...(longest?.ms ? [`longest ${duration(longest.ms)} ▸ ${longest.tool} ${longest.detail}`] : []), close.join(' · ')]
+  return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), ...(longest?.ms ? [`longest ${duration(longest.ms)} ▸ ${longest.tool} ${longest.detail}`] : []), ...(priciest ? [priciestLine(priciest)] : []), close.join(' · ')]
+}
+
+/** A prompt is quoted in the debrief to this many characters. */
+const QUOTED = 40
+
+// `priciest turn $0.84 ▸ "refactor the parser"`: the turn that cost most, with what was asked.
+function priciestLine(t: NonNullable<Stats['costly']>[number]): string {
+  return `priciest turn $${t.usd.toFixed(2)}${t.prompt === '' ? '' : ` ▸ "${clip(t.prompt, QUOTED)}"`}`
 }
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -60,8 +73,8 @@ export function debriefMarkdown(s: Stats, lines: readonly string[], at: number):
   }
   section('Slowest calls', (s.slow ?? []).map(m => `${duration(m.ms ?? 0)} ▸ ${m.tool} ${code(m.detail)}`))
   const heat = s.heat ?? {}
-  const files = s.files.map(path => ({ path, e: heat[path]?.e ?? 0, r: heat[path]?.r ?? 0 })).sort((a, b) => warmth(b) - warmth(a))
-  section('Files edited', files.map(f => `${code(f.path)}${f.e + f.r === 0 ? '' : ` — ${plural(f.e, 'edit')}, ${plural(f.r, 'read')}`}`))
+  const files = s.files.map(path => ({ path, e: heat[path]?.e ?? 0, r: heat[path]?.r ?? 0, a: heat[path]?.a ?? 0, d: heat[path]?.d ?? 0 })).sort((a, b) => warmth(b) - warmth(a))
+  section('Files edited', files.map(f => `${code(f.path)}${f.e + f.r === 0 ? '' : ` — ${plural(f.e, 'edit')}, ${plural(f.r, 'read')}${churnText(f.a, f.d) ? `, ${churnText(f.a, f.d)} lines` : ''}`}`))
   section('Errors', (s.failed ?? []).map(m => `${clock(m.at).slice(0, 5)} ${m.tool} ${code(m.detail)}${m.reason ? ` — ${m.reason}` : ''}`))
   return `${out.join('\n')}\n`
 }

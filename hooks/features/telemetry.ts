@@ -4,16 +4,24 @@
 import type { EngineInterface, On } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
-import type { LogLine, Mark, Stats, TurnRecord } from '../../types'
+import type { LogLine, Mark, Reserves, Stats, TurnRecord } from '../../types'
 import { DONE_KEY, DONE_SIGNAL_MS, awayOptions, turnSignal } from '../domain/attention'
 import { PROMPT_KIND, compactionLine, describeCall, failureOf, isCall, isFromPerson, isRepeatPrompt, promptLine, tagOf } from '../domain/calls'
+import { churnOf } from '../domain/churn'
+import type { Churn } from '../domain/churn'
+import { costed, promptOf, turnCost } from '../domain/costly'
+import { watchStart } from '../domain/debrief'
+import { compactToast } from '../domain/forecast'
 import { warmed } from '../domain/heat'
+import { HISTORY_KEY, entryOf, historyOf, isActive, upserted } from '../domain/history'
 import { slowed } from '../domain/slow'
+import { turnSound } from '../domain/sound'
+import type { SoundKind } from '../domain/sound'
 import { DANGER_STEP, FAILURE_FLOOR, threatName, threatOf } from '../domain/threat'
 import type { Threat } from '../domain/threat'
 import { TOOLS, toolKind } from '../domain/tools'
 import type { ToolKind } from '../domain/tools'
-import { fiveHourPercent } from '../domain/usage'
+import { fiveHourPercent, toReserves } from '../domain/usage'
 import { fit } from '../text/format'
 import type { Context } from '../runtime/context'
 import { INITIAL, LOG_LIMIT, MARK_LIMIT, TURN_LIMIT } from '../runtime/state'
@@ -29,6 +37,7 @@ const reserves = atom({ plugin: 'sonar-dock', key: 'reserves' } as const, INITIA
 const ALERT_TOAST_MS = 6000
 const STATUS_DETAIL = 40
 const RECORDED_CALLS = 120
+const HISTORY_TRIES = 3
 
 export function installTelemetry(on: On, ctx: Context): void {
   const { scene, hud, surfaces, agents } = ctx
@@ -52,9 +61,19 @@ export function installTelemetry(on: On, ctx: Context): void {
   // a precompute (which installs nothing) leave none, nor does a veto.
   on('session.compact', async ($, e, next) => {
     const done = await next(e)
-    if (done.skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined) await update($, log, list => [...list, compactionLine(Date.now())].slice(-LOG_LIMIT))
+    if (done.skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined) {
+      await update($, log, list => [...list, compactionLine(Date.now())].slice(-LOG_LIMIT))
+      ctx.forecast.reset()
+    }
     return done
   })
+
+  // The session ends (not always: a crash or a kill raises nothing, which turn.complete covers):
+  // its entry is kept in the history, under the bound the exit allows.
+  on('session.end', async ($, e, next) => {
+    await saveHistory($, ctx, e.sessionId)
+    return next(e)
+  }).catch((_$, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
     const kind = toolKind(e.tool)
@@ -87,7 +106,7 @@ export function installTelemetry(on: On, ctx: Context): void {
     const mark: Mark = { at: Date.now(), tool: TOOLS[kind].tag, detail, ...(isFailed ? { reason: failureOf(ran) } : {}) }
     // A call's time is its run: the wait for the person to allow it is left out.
     const ms = Date.now() - began - ctx.asks.take(id, Date.now())
-    await update($, stats, s => ({ ...tally(s, kind, isFailed, (e as { file_path?: unknown }).file_path, mark), slow: slowed(s.slow ?? [], { ...mark, at: began, ms }) }))
+    await update($, stats, s => ({ ...tally(s, kind, isFailed, (e as { file_path?: unknown }).file_path, mark, churnOf(e.tool, e)), slow: slowed(s.slow ?? [], { ...mark, at: began, ms }) }))
     if (isFailed) await setThreat($, ctx, Math.max(hud.level, FAILURE_FLOOR))
     return ran
   }).catch((_$, e, next) => next(e))
@@ -101,12 +120,16 @@ export function installTelemetry(on: On, ctx: Context): void {
       if (mine.length > 0) $.ui.toast(`✦ SWEEP COMPLETE ▸ ${Math.round((Date.now() - started) / 1000)}s · ${mine.length} ops · threat ${threatName(hud.level)}`)
       const record = recordOf(e.turnId, mine, started, e.durationMs, fiveHourPercent(await read($, reserves)))
       await update($, turns, all => [...all, record].slice(-TURN_LIMIT))
+      if (e.agentId === undefined) await noteTurn($, ctx, started, mine.length, e.isAborted)
     }
     await update($, stats, x => ({ ...x, turnStartedAt: null }))
+    await saveHistory($, ctx)
     surfaces.turnEnded()
     // The turn is done and it is the person's move: a short signal, and for a long turn a
     // notification that only reaches someone who has left.
     const signal = turnSignal(e)
+    const chirp = turnSound(signal !== null, e.durationMs)
+    if (chirp) sound($, ctx, chirp)
     if (signal) {
       scene.waitFor('done', signal.note, DONE_SIGNAL_MS)
       if (signal.notify !== undefined) await $.ui.notify(signal.notify, awayOptions(DONE_KEY)).then(r => r.isSent && scene.sent(DONE_KEY), () => undefined)
@@ -114,6 +137,50 @@ export function installTelemetry(on: On, ctx: Context): void {
     $.ui.status(hud.statusText(signal ? 'TURN DONE' : undefined))
     return next(e)
   })
+}
+
+// The session's usage as it stands: read now, not taken from the last measure, which may not have
+// come for the turn that just ended. The last measure stands in if the read fails.
+function latestReserves($: EngineInterface): Promise<Reserves> {
+  return $.session.usage().then(toReserves, () => read($, reserves))
+}
+
+// A main-loop turn ended: what it cost, if it cost anything, joins the costliest turns; and the
+// context's percent joins the forecast, which toasts once as compaction comes within two turns.
+async function noteTurn($: EngineInterface, ctx: Context, started: number, ops: number, isAborted: boolean): Promise<void> {
+  const res = await latestReserves($)
+  const usd = turnCost(res.costUsd, ctx.turn.costAtStart)
+  if (usd !== null) {
+    const prompt = promptOf(await read($, log), started)
+    await update($, stats, s => ({ ...s, costly: costed(s.costly ?? [], { at: started, usd, prompt, ops }) }))
+  }
+  if (!ctx.forecast.hasTarget) {
+    const breakdown = await $.session.usage({ breakdown: 'summary' }).then(u => ({ threshold: u.context.breakdown?.autoCompactThreshold, window: u.context.window }), () => undefined)
+    ctx.forecast.setTarget(breakdown?.threshold, breakdown?.window)
+  }
+  if (!isAborted) ctx.forecast.note(res.contextPercent)
+  const left = ctx.forecast.soon(res.contextPercent)
+  if (left !== null) $.ui.toast(compactToast(left), { timeoutMs: ALERT_TOAST_MS })
+}
+
+// Keeps the session's entry in the history in the store: added, or refreshed if it is there. The
+// store is shared by every session, so it is written only if no other write came between.
+// Best effort: a store that will not answer costs the entry, never the hook.
+async function saveHistory($: EngineInterface, ctx: Context, endedId?: string): Promise<void> {
+  try {
+    const s = await read($, stats)
+    if (!isActive(s)) return
+    const started = watchStart(s, await read($, log), ctx.startedAt)
+    const id = endedId ?? (await $.session.id().catch(() => String(started)))
+    const entry = entryOf(s, id, started, Date.now(), (await latestReserves($)).costUsd)
+    for (let tries = 0; tries < HISTORY_TRIES; tries++) {
+      const held = await $.store.get(HISTORY_KEY, { isVersioned: true })
+      const saved = await $.store.set(HISTORY_KEY, upserted(historyOf(held?.value), entry), { ifVersion: held?.version ?? 0 })
+      if (saved?.isSet !== false) return
+    }
+  } catch {
+    // The history is a nicety.
+  }
 }
 
 // A call that matches the threat matrix raises the level by its weight and sounds the alarm: a red
@@ -125,6 +192,8 @@ async function raiseAlarm($: EngineInterface, ctx: Context, tool: string, input:
   await update($, alert, () => danger.name)
   const word = danger.step >= DANGER_STEP ? 'RED ALERT' : 'CAUTION'
   $.ui.toast(`⚠ ${word} ▸ ${danger.name} DETECTED`, { timeoutMs: ALERT_TOAST_MS })
+  // Only a red alert sounds the klaxon: a caution, and a run of failures, stay quiet.
+  if (danger.step >= DANGER_STEP) sound($, ctx, 'klaxon')
 }
 
 // A run of failures from one tool: one level up, the alert named for it, and a toast.
@@ -140,17 +209,20 @@ async function setThreat($: EngineInterface, ctx: Context, level: number): Promi
   await update($, stats, s => (set > (s.peak ?? 0) ? { ...s, peak: set } : s))
 }
 
-function tally(s: Stats, kind: ToolKind, isFailed: boolean, path: unknown, mark: Mark): Stats {
+function tally(s: Stats, kind: ToolKind, isFailed: boolean, path: unknown, mark: Mark, churn: Churn | null = null): Stats {
   const isEdit = kind === 'edit'
   const isWarm = !isFailed && typeof path === 'string' && (isEdit || kind === 'read')
   const isNewFile = isEdit && typeof path === 'string' && !s.files.includes(path)
   const edited = s.edited ?? []
   const failed = s.failed ?? []
+  // The lines changed count for an edit that went through: in the session's total, and on its file.
+  const changed = isEdit && !isFailed ? churn : null
   return {
     ...s,
     ops: s.ops + 1,
     kinds: { ...s.kinds, [kind]: (s.kinds?.[kind] ?? 0) + 1 },
-    heat: isWarm ? warmed(s.heat ?? {}, path, isEdit ? 'e' : 'r') : s.heat,
+    heat: isWarm ? warmed(s.heat ?? {}, path, isEdit ? 'e' : 'r', changed) : s.heat,
+    churn: changed ? { a: (s.churn?.a ?? 0) + changed.add, d: (s.churn?.d ?? 0) + changed.del } : s.churn,
     edits: s.edits + (isEdit && !isFailed ? 1 : 0),
     errors: s.errors + (isFailed ? 1 : 0),
     files: isNewFile ? [...s.files, path] : s.files,
@@ -167,5 +239,16 @@ function recordOf(id: string, lines: readonly LogLine[], started: number, ms: nu
     errors: lines.filter(l => l.state === 'err').length,
     fiveHour,
     calls: lines.slice(-RECORDED_CALLS).map(l => ({ s: l.at - started, e: (l.end ?? Date.now()) - started, k: l.kind ?? 'other', f: l.state === 'err', a: l.agent })),
+  }
+}
+
+// Plays the sound for `kind` if the setting and the throttle allow. It is not awaited (a clip
+// resolves at its length) and a failure is ignored: a sound must never break a hook.
+function sound($: EngineInterface, ctx: Context, kind: SoundKind): void {
+  try {
+    const asset = ctx.sound.pick(kind, Date.now())
+    if (asset !== null) $.audio.play({ asset }).catch(() => undefined)
+  } catch {
+    // No sound is not a failure.
   }
 }

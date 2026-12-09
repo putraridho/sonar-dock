@@ -5,7 +5,10 @@ import type { EngineInterface, On } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import { budgetOf, budgetReport, parseBudget } from '../domain/budget'
+import { guardOf, guardReport, parseGuard } from '../domain/guard'
 import { debriefFileName, debriefLines, debriefMarkdown, watchStart } from '../domain/debrief'
+import { SOUND_INVALID, SOUND_KEY, parseSound, soundOf, soundReport } from '../domain/sound'
+import { HISTORY_KEY, entryOf, historyLines, historyOf, isActive, upserted } from '../domain/history'
 import { fiveHourPercent, roughly, toReserves, windowName } from '../domain/usage'
 import type { Appearance } from '../runtime/appearance'
 import { THEME_KEY, resolveMode } from '../runtime/appearance'
@@ -27,6 +30,7 @@ const log = atom({ plugin: 'sonar-dock', key: 'log' } as const, INITIAL.log)
 
 const SKIN_KEY = 'skin'
 const BUDGET_KEY = 'budget'
+const GUARD_KEY = 'guard'
 const PANE_SIZE = { columns: 66, rows: 40 }
 const BOOT_STEP_MS = 280
 const TOAST_MS = 6000
@@ -46,6 +50,8 @@ export function installLifecycle(on: On, ctx: Context): void {
     // The skin stays as the person last left it, across sessions, until /sonar off.
     if ((await $.store.get(SKIN_KEY)) === true) await update($, skin, () => true)
     ctx.budget.limit = budgetOf(await $.store.get(BUDGET_KEY))
+    ctx.sound.isOn = soundOf(await $.store.get(SOUND_KEY))
+    ctx.guard.isOn = guardOf(await $.store.get(GUARD_KEY))
     const first = toReserves(await $.session.usage())
     scene.noteUsage(fiveHourPercent(first))
     pace.note(first, Date.now())
@@ -83,6 +89,36 @@ export function installLifecycle(on: On, ctx: Context): void {
       ctx.budget.limit = want.kind === 'set' ? want.usd : budgetOf(await $.store.get(BUDGET_KEY))
       return { text: `Sonar Dock budget: ${budgetReport(ctx.budget.limit, (await read($, reserves)).costUsd)}` }
     }
+    // Sonar sounds are a setting kept in the store too, off until asked for.
+    const soundArg = /^sound(?:\s+(.*))?$/i.exec(arg)
+    if (soundArg) {
+      const want = parseSound(soundArg[1] ?? '')
+      if (want.kind === 'invalid') return { text: SOUND_INVALID }
+      if (want.kind !== 'show') await $.store.set(SOUND_KEY, want.kind === 'on')
+      ctx.sound.isOn = want.kind === 'show' ? soundOf(await $.store.get(SOUND_KEY)) : want.kind === 'on'
+      return { text: `Sonar Dock sound: ${soundReport(ctx.sound.isOn)}` }
+    }
+    // Guard mode lives in the store too: the person's choice, kept across sessions, off by default.
+    const guardArg = /^guard(?:\s+(.*))?$/i.exec(arg)
+    if (guardArg) {
+      const want = parseGuard(guardArg[1] ?? '')
+      if (want === 'invalid') return { text: 'Sonar Dock guard: say /sonar guard on or /sonar guard off.' }
+      if (want !== 'show') {
+        if (want === 'on') await $.store.set(GUARD_KEY, true)
+        else await $.store.delete(GUARD_KEY)
+        ctx.guard.isOn = want === 'on'
+        $.ui.status(hud.statusText())
+      }
+      return { text: guardReport(ctx.guard.isOn) }
+    }
+    // The sessions kept in the store, and this one with its figures as they stand.
+    if (arg === 'history') {
+      const s = await read($, stats)
+      const kept = historyOf(await $.store.get(HISTORY_KEY))
+      const at = Date.now()
+      const entry = entryOf(s, 'current', watchStart(s, await read($, log), ctx.startedAt), at, (await read($, reserves)).costUsd)
+      return { text: historyLines(isActive(s) ? upserted(kept, entry) : kept, at).join('\n') }
+    }
     if (arg === 'light' || arg === 'dark' || arg === 'auto') {
       await $.store.set(THEME_KEY, arg)
       await syncMode($, appearance)
@@ -113,6 +149,7 @@ export function installLifecycle(on: On, ctx: Context): void {
     pace.note(r, at)
     await update($, reserves, () => r)
     ctx.budget.limit = budgetOf(await $.store.get(BUDGET_KEY))
+    ctx.guard.isOn = guardOf(await $.store.get(GUARD_KEY))
     const over = ctx.budget.crossed(r.costUsd, ctx.budget.limit)
     if (over !== null) $.ui.toast(over, { timeoutMs: TOAST_MS })
     for (const l of limits.crossed(r)) $.ui.toast(`${windowName(l.kind)} usage at ${Math.round(l.percentUsed)}%`, { timeoutMs: TOAST_MS })

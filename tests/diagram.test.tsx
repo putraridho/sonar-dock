@@ -310,12 +310,208 @@ describe('xy charts', () => {
   })
 })
 
+describe('git graphs', () => {
+  const source = 'gitGraph\n  commit id: "init"\n  branch develop\n  checkout develop\n  commit id: "feat" type: HIGHLIGHT\n  checkout main\n  commit id: "oops" type: REVERSE\n  merge develop id: "m1" tag: "v1.0"\n  commit tag: "v1.1"'
+  const column = (text: string[], x: number) => text.map(l => [...l][x] ?? ' ').join('')
+
+  test('the branch names as a header, a column per branch, a commit on each row in order', async () => {
+    const drawn = drawMermaid(source)!
+    const text = lines(drawn.rows)
+    expect(drawn.title).toBe('git')
+    expect(text[0]).toMatch(/^main +develop$/)
+    const x = text[0]!.indexOf('develop')
+    const rows = (id: string) => text.findIndex(l => l.includes(id))
+    expect(['init', 'feat', 'oops', 'm1'].map(rows)).toEqual([...['init', 'feat', 'oops', 'm1'].map(rows)].sort((a, b) => a - b))
+    // init, oops, the merge and the last commit are on main; feat is on develop.
+    expect(text[rows('init')]!.startsWith('●')).toBe(true)
+    expect(text[rows('oops')]!.startsWith('✕')).toBe(true)
+    expect(text[rows('feat')]![x]).toBe('◆')
+    expect(text[rows('m1')]!.startsWith('●')).toBe(true)
+    expect(text.filter(l => l.startsWith('●') || l.startsWith('✕')).length).toBe(4)
+  })
+
+  test('the id and the tag beside each commit, in one column; a merge with no id names its branch', async () => {
+    const text = lines(drawMermaid(source)!.rows)
+    expect(text.find(l => l.includes('m1'))).toMatch(/m1 \[v1\.0\]$/)
+    expect(text.at(-1)).toMatch(/●\s+\[v1\.1\]$/)
+    const at = text.find(l => l.includes('init'))!.indexOf('init')
+    expect(text.find(l => l.includes('feat'))!.indexOf('feat')).toBe(at)
+    expect(lines(drawMermaid('gitGraph\n  commit\n  branch b\n  commit\n  checkout main\n  merge b')!.rows).at(-1)).toMatch(/merge b$/)
+  })
+
+  test('a branch leaves its parent and a merge comes back in, in box-drawing lines', async () => {
+    const text = lines(drawMermaid(source)!.rows)
+    const [off, back] = [text.findIndex(l => l.startsWith('├')), text.findLastIndex(l => l.startsWith('├'))]
+    expect(text[off]).toMatch(/^├─+╮$/)
+    expect(text[back]).toMatch(/^├─+╯$/)
+    expect(off).toBeLessThan(text.findIndex(l => l.includes('feat')))
+    expect(back).toBeGreaterThan(text.findIndex(l => l.includes('feat')))
+    // The branch off sits between init and the first commit of develop.
+    expect(off).toBeGreaterThan(text.findIndex(l => l.includes('init')))
+    expect(column(text, 0)).toContain('│')
+  })
+
+  test('each branch has its own ink, in its column, its name and its dots', async () => {
+    const rows = drawMermaid(source)!.rows
+    const inkOf = (row: number, ch: string) => rows[row]!.find(r => r.text.includes(ch))?.ink
+    const feat = lines(rows).findIndex(l => l.includes('feat'))
+    expect(inkOf(0, 'main')).toBe('s0')
+    expect(inkOf(0, 'develop')).toBe('s1')
+    expect(inkOf(feat, '◆')).toBe('s1')
+    expect(inkOf(1, '●')).toBe('s0')
+    expect(inkOf(lines(rows).findIndex(l => l.includes('[v1.1]')), '[v1.1]')).toBe('note')
+  })
+
+  test('branch order moves a column; checkout and switch both change branch; quotes name a branch', async () => {
+    const head = lines(drawMermaid('gitGraph\n  commit\n  branch zeta order: 2\n  branch alpha order: 1\n  switch zeta\n  commit id: "z"')!.rows)[0]!
+    expect(head).toMatch(/^main +alpha +zeta$/)
+    expect(lines(drawMermaid('gitGraph LR:\n  commit\n  branch "my feature"\n  commit id: "x"')!.rows)[0]).toMatch(/^main +my feature$/)
+    for (const header of ['gitGraph:', 'gitGraph TB:', 'gitGraph BT:', 'gitGraph LR']) expect(drawMermaid(`${header}\n  commit`)).not.toBe(null)
+  })
+
+  test('a cherry-pick draws a commit joined to the one it copies', async () => {
+    const text = lines(drawMermaid('gitGraph\n  commit id: "a"\n  branch dev\n  commit id: "fix"\n  checkout main\n  commit id: "b"\n  cherry-pick id: "fix"')!.rows)
+    expect(text.at(-1)).toMatch(/●\s+cherry-pick fix$/)
+    expect(text.at(-2)).toMatch(/^├─+╯$/)
+  })
+
+  test('the columns clip the names and the labels', async () => {
+    const long = 'gitGraph\n  commit id: "an-extremely-long-commit-identifier" tag: "release-candidate"\n  branch a-really-long-branch-name\n  commit id: "second-long-identifier-here"\n  checkout main\n  merge a-really-long-branch-name'
+    const wide = lines(drawMermaid(long)!.rows)
+    expect(wide.some(l => l.includes('an-extremely-long-commit-identifier [release-candidate]'))).toBe(true)
+    for (const columns of [30, 40]) {
+      const narrow = drawMermaid(long, columns)!
+      expect(Math.max(...narrow.rows.map(rowWidth))).toBeLessThanOrEqual(columns)
+      expect(lines(narrow.rows).join('\n')).toContain('…')
+    }
+  })
+
+  test('anything it does not understand stays as code', async () => {
+    expect(drawMermaid('gitGraph')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit\n  checkout nowhere')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit\n  branch b\n  branch b')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit\n  merge main')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit\n  merge ghost')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit type: SHINY')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit id: "a"\n  commit id: "a"')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit colour: red')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit\n  cherry-pick id: "nope"')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit id: "a"\n  cherry-pick id: "a"')).toBe(null)
+    expect(drawMermaid('gitGraph\n  commit\n  reset main')).toBe(null)
+    expect(drawMermaid('gitGraph\n  branch dev')).toBe(null)
+  })
+})
+
+describe('quadrant charts', () => {
+  const source =
+    'quadrantChart\n  title Reach and engagement\n  x-axis Low Reach --> High Reach\n  y-axis Low Engagement --> High Engagement\n  quadrant-1 We should expand\n  quadrant-2 Need to promote\n  quadrant-3 Re-evaluate\n  quadrant-4 May be improved\n  Campaign A: [0.3, 0.6]\n  Campaign B: [0.9, 0.1]\n  Campaign C: [0.1, 0.9]'
+  const find = (text: string[], word: string) => {
+    const y = text.findIndex(l => l.includes(word))
+    return { x: text[y]!.indexOf(word), y }
+  }
+
+  test('a box split in four by a cross, the quadrant names in their corners', async () => {
+    const drawn = drawMermaid(source)!
+    const text = lines(drawn.rows)
+    expect(drawn.title).toBe('quadrant · Reach and engagement')
+    const frame = text.findIndex(l => l.includes('╭'))
+    expect(text[frame]).toMatch(/╭─+┬─+╮$/)
+    expect(text.some(l => /├─+┼─+┤$/.test(l))).toBe(true)
+    expect(text.some(l => /╰─+┴─+╯$/.test(l))).toBe(true)
+    const mid = text[frame]!.indexOf('┬')
+    expect(text.filter(l => l[mid] === '│' || l[mid] === '┼').length).toBeGreaterThanOrEqual(10)
+    // 1 top right, 2 top left, 3 bottom left, 4 bottom right.
+    const [q1, q2, q3, q4] = ['We should expand', 'Need to promote', 'Re-evaluate', 'May be improved'].map(w => find(text, w))
+    expect(q2!.y).toBe(q1!.y)
+    expect(q3!.y).toBe(q4!.y)
+    expect(q1!.y).toBeLessThan(q3!.y)
+    expect(q2!.x).toBeLessThan(mid)
+    expect(q3!.x).toBeLessThan(mid)
+    expect(q1!.x).toBeGreaterThan(mid)
+    expect(q4!.x).toBeGreaterThan(mid)
+  })
+
+  test('each point sits where its values put it, with its name beside it', async () => {
+    const text = lines(drawMermaid(source)!.rows)
+    const mid = text.find(l => l.includes('┬'))!.indexOf('┬')
+    const dot = (name: string) => {
+      const { x, y } = find(text, name)
+      const at = [...text[y]!].findIndex((ch, i) => ch === '●' && Math.abs(i - x) <= name.length + 2)
+      return { x: at, y }
+    }
+    const [a, b, c] = ['Campaign A', 'Campaign B', 'Campaign C'].map(dot)
+    // A is left of the middle and a little above it; B far right and low; C far left and high.
+    expect(a!.x).toBeLessThan(mid)
+    expect(c!.x).toBeLessThan(a!.x)
+    expect(b!.x).toBeGreaterThan(mid)
+    expect(c!.y).toBeLessThan(a!.y)
+    expect(b!.y).toBeGreaterThan(a!.y)
+    expect(text.join('').match(/●/g)!.length).toBe(3)
+    // The middle point is on the cross.
+    const centre = lines(drawMermaid('quadrantChart\n  Mid: [0.5, 0.5]')!.rows)
+    const row = centre.find(l => l.includes('●'))!
+    expect(row.indexOf('●')).toBe(centre[0]!.indexOf('┬'))
+  })
+
+  test('axis labels down the left and along the foot', async () => {
+    const text = lines(drawMermaid(source)!.rows)
+    expect(text.at(-1)).toMatch(/^ +Low Reach ─+▶ High Reach$/)
+    const top = text.find(l => l.includes('╭'))!
+    expect(text[text.indexOf(top) + 1]).toMatch(/^High Engag/)
+    expect(text.at(-3)).toMatch(/^Low Engag/)
+  })
+
+  test('the inks: the frame and names dim, points in turn, the axes labelled', async () => {
+    const rows = drawMermaid(source)!.rows
+    const text = lines(rows)
+    const ink = (word: string) => rows[text.findIndex(l => l.includes(word))]!.find(r => r.text.includes(word))?.ink
+    expect(ink('We should expand')).toBe('edge')
+    expect(ink('Campaign A')).toBe('s0')
+    expect(ink('Campaign B')).toBe('s1')
+    expect(ink('Campaign C')).toBe('s2')
+    expect(ink('Low Reach')).toBe('label')
+    expect(rows[0]!.find(r => r.text.includes('╭'))?.ink).toBe('edge')
+  })
+
+  test('names do not land on each other, and a third one goes on the next row', async () => {
+    const crowded = 'quadrantChart\n  Alpha: [0.5, 0.5]\n  Bravo: [0.5, 0.5]\n  Charlie: [0.5, 0.5]'
+    const text = lines(drawMermaid(crowded)!.rows)
+    for (const name of ['Alpha', 'Bravo', 'Charlie']) expect(text.join('\n')).toContain(name)
+    expect(find(text, 'Alpha').y).toBe(find(text, 'Bravo').y)
+    expect(find(text, 'Alpha').x).not.toBe(find(text, 'Bravo').x)
+    expect(find(text, 'Charlie').y).not.toBe(find(text, 'Alpha').y)
+  })
+
+  test('the columns narrow the box; a point name is cut to fit; styling after a point is ignored', async () => {
+    const narrow = drawMermaid(source, 32)!
+    expect(Math.max(...narrow.rows.map(rowWidth))).toBeLessThanOrEqual(32)
+    expect(lines(narrow.rows).some(l => l.includes('┼'))).toBe(true)
+    expect(Math.max(...drawMermaid(source)!.rows.map(rowWidth))).toBeLessThanOrEqual(60)
+    const styled = lines(drawMermaid('quadrantChart\n  A:::hot: [0.2, 0.8] radius: 12, color: #ff3300\n  classDef hot color: #109060')!.rows).join('\n')
+    expect(styled).toContain('A')
+    expect(styled).not.toContain('radius')
+    const cut = lines(drawMermaid(`quadrantChart\n  ${'Averylongpointname'.repeat(4)}: [0.5, 0.5]`, 30)!.rows)
+    expect(Math.max(...cut.map(l => [...l].length))).toBeLessThanOrEqual(30)
+  })
+
+  test('values out of 0..1, a stray line or nothing to draw stays as code', async () => {
+    expect(drawMermaid('quadrantChart\n  A: [1.2, 0.5]')).toBe(null)
+    expect(drawMermaid('quadrantChart\n  A: [-0.1, 0.5]')).toBe(null)
+    expect(drawMermaid('quadrantChart\n  A: [low, 0.5]')).toBe(null)
+    expect(drawMermaid('quadrantChart\n  A: [0.5]')).toBe(null)
+    expect(drawMermaid('quadrantChart\n  A: [0.5, 0.5] sparkly')).toBe(null)
+    expect(drawMermaid('quadrantChart\n  quadrant-5 Extra\n  A: [0.5, 0.5]')).toBe(null)
+    expect(drawMermaid('quadrantChart\n  title Nothing')).toBe(null)
+    expect(drawMermaid('quadrantChart')).toBe(null)
+  })
+})
+
 describe('a reply with mermaid', () => {
   test('splits into words and diagrams; a kind it cannot draw stays markdown', async () => {
     const parts = splitMermaid(fence('graph TD\n  A --> B'))
     expect(parts.map(p => p.kind)).toEqual(['markdown', 'diagram', 'markdown'])
-    const quadrant = fence('quadrantChart\n  title Reach\n  x-axis Low --> High\n  Campaign A: [0.3, 0.6]')
-    expect(splitMermaid(quadrant)).toEqual([{ kind: 'markdown', text: quadrant }])
+    const sankey = fence('sankey-beta\n\n  Coal,Power,40\n  Power,Homes,30')
+    expect(splitMermaid(sankey)).toEqual([{ kind: 'markdown', text: sankey }])
   })
 
   test('keeps the skin and draws the diagram in place of the code block', async ($, on) => {

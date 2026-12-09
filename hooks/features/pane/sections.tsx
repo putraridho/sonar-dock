@@ -2,6 +2,8 @@
 
 import type { Inspect, LogLine, Mark, Reserves, Stats } from '../../../types'
 import { isCall, isCompaction, ruleWith } from '../../domain/calls'
+import { churnText } from '../../domain/churn'
+import { compactNote } from '../../domain/forecast'
 import { warmth } from '../../domain/heat'
 import { TOOLS, asToolKind } from '../../domain/tools'
 import { ALERT_LEVEL, threatName } from '../../domain/threat'
@@ -37,7 +39,7 @@ export function ThreatLine({ ui, C, T, level, danger }: Section & { level: numbe
 /** A gauge; a forecast note says when the window fills at its pace, ahead of its reset. */
 type Gauge = { name: string; pct: number; note: string; isForecast?: boolean }
 
-export function gaugesOf(res: Reserves, nowMs: number, fullIn: (kind: string) => number | null = () => null): Gauge[] {
+export function gaugesOf(res: Reserves, nowMs: number, fullIn: (kind: string) => number | null = () => null, turnsToCompact: number | null = null): Gauge[] {
   const windows = res.limits.map(l => {
     const ms = l.percentUsed < 100 ? fullIn(l.kind) : null
     return ms === null
@@ -45,6 +47,9 @@ export function gaugesOf(res: Reserves, nowMs: number, fullIn: (kind: string) =>
       : { name: windowName(l.kind), pct: l.percentUsed, note: `full ${roughly(ms)}`, isForecast: true }
   })
   if (res.contextPercent === null) return windows
+  // While the context fills, its note says how many turns remain before compaction.
+  const compact = compactNote(turnsToCompact)
+  if (compact !== '') return [...windows, { name: 'Context', pct: res.contextPercent, note: compact, isForecast: true }]
   return [...windows, { name: 'Context', pct: res.contextPercent, note: res.costUsd !== null ? `$${res.costUsd.toFixed(2)}` : '' }]
 }
 
@@ -154,6 +159,7 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
     { k: 'files', n: stats.files.length, word: noun(stats.files.length, 'file'), isAlarm: false },
     { k: 'errors', n: stats.errors, word: noun(stats.errors, 'error'), isAlarm: stats.errors > 0 },
     ...(stats.slow?.length ? [{ k: 'slow' as const, n: stats.slow.length, word: `slowest ${duration(stats.slow[0]!.ms ?? 0)}`, isAlarm: false }] : []),
+    ...(stats.costly?.length ? [{ k: 'costly' as const, n: stats.costly.length, word: `priciest $${stats.costly[0]!.usd.toFixed(2)}`, isAlarm: false }] : []),
   ] as const
   return (
     <Box flexDirection="row" flexWrap="wrap">
@@ -168,7 +174,7 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
         ) : (
           <Box marginRight={2}>
             <Button key={`total:${t.k}`} plain onPress={() => onToggle(t.k)}>
-              {`${t.k === 'slow' ? '' : `${t.n} `}${t.word} ${open === t.k ? '▾' : '▸'}`}
+              {`${t.k === 'slow' || t.k === 'costly' ? '' : `${t.n} `}${t.word} ${open === t.k ? '▾' : '▸'}`}
             </Button>
             {t.isAlarm && <T color={C.red}>{' !'}</T>}
           </Box>
@@ -179,25 +185,29 @@ export function Totals({ ui, C, T, stats, open, onToggle }: Section & { stats: S
 }
 
 // The list a total opens: newest first, cut to INSPECT_ROWS with a line saying how many more.
-export function inspected(stats: Stats, open: Inspect): { rows: { time?: number; tool?: string; text: string; reason?: string; ms?: number }[]; more: number } {
+export function inspected(stats: Stats, open: Inspect): { rows: { time?: number; tool?: string; text: string; reason?: string; ms?: number; usd?: number }[]; more: number } {
   const all =
     open === 'files'
       ? [...stats.files].reverse().map(text => ({ text }))
       : open === 'slow'
         ? (stats.slow ?? []).map((m: Mark) => ({ ms: m.ms ?? 0, tool: m.tool, text: m.detail }))
-        : [...((open === 'edits' ? stats.edited : open === 'errors' ? stats.failed : undefined) ?? [])].reverse().map((m: Mark) => ({ time: m.at, tool: m.tool, text: m.detail, reason: m.reason }))
+        : open === 'costly'
+          ? (stats.costly ?? []).map(t => ({ time: t.at, usd: t.usd, text: t.prompt === '' ? '(no prompt of yours)' : t.prompt, reason: plural(t.ops, 'op') }))
+          : [...((open === 'edits' ? stats.edited : open === 'errors' ? stats.failed : undefined) ?? [])].reverse().map((m: Mark) => ({ time: m.at, tool: m.tool, text: m.detail, reason: m.reason }))
   const room = all.length > INSPECT_ROWS ? INSPECT_ROWS - 1 : INSPECT_ROWS
   return { rows: all.slice(0, room), more: all.length - Math.min(all.length, room) }
 }
 
 /** A heat row's bar, at its longest. */
 const HEAT_BAR = 12
-const HEAT_COUNTS_W = 14
+const HEAT_COUNTS_W = 12
+/** The room for a file's lines added and removed, `+1234 −567`, when any file has them. */
+const HEAT_CHURN_W = 12
 
-// The edited files, hottest first: edits weigh twice what reads do.
-export function heatRows(stats: Stats): { rows: { path: string; e: number; r: number }[]; more: number } {
+// The edited files, hottest first: edits weigh twice what reads do; with the lines each one gained and lost.
+export function heatRows(stats: Stats): { rows: { path: string; e: number; r: number; a: number; d: number }[]; more: number } {
   const heat = stats.heat ?? {}
-  const all = stats.files.map(path => ({ path, e: heat[path]?.e ?? 0, r: heat[path]?.r ?? 0 })).sort((a, b) => warmth(b) - warmth(a))
+  const all = stats.files.map(path => ({ path, e: heat[path]?.e ?? 0, r: heat[path]?.r ?? 0, a: heat[path]?.a ?? 0, d: heat[path]?.d ?? 0 })).sort((a, b) => warmth(b) - warmth(a))
   const room = all.length > INSPECT_ROWS ? INSPECT_ROWS - 1 : INSPECT_ROWS
   return { rows: all.slice(0, room), more: all.length - Math.min(all.length, room) }
 }
@@ -207,7 +217,8 @@ function Heat({ ui, C, T, stats, width }: Section & { stats: Stats; width: numbe
   const { Box } = ui
   const { rows, more } = heatRows(stats)
   const top = Math.max(1, ...rows.map(r => r.e + r.r))
-  const pathW = Math.max(8, width - HEAT_BAR - HEAT_COUNTS_W - 2)
+  const churnW = rows.some(r => r.a > 0 || r.d > 0) ? HEAT_CHURN_W : 0
+  const pathW = Math.max(8, width - HEAT_BAR - HEAT_COUNTS_W - churnW - 2)
   return (
     <Box flexDirection="column" width={width}>
       {rows.map(r => {
@@ -222,7 +233,12 @@ function Heat({ ui, C, T, stats, width }: Section & { stats: Stats; width: numbe
               <T color={C.tool('edit')}>{'█'.repeat(edits)}</T>
               <T color={C.tool('read')}>{'█'.repeat(long - edits)}</T>
             </Box>
-            <T color={C.mute}>{r.e + r.r === 0 ? 'edited' : `${r.e}e · ${r.r}r`}</T>
+            <Box width={HEAT_COUNTS_W} flexShrink={0}>
+              <T color={C.mute}>{r.e + r.r === 0 ? 'edited' : `${r.e}e · ${r.r}r`}</T>
+            </Box>
+            {r.a > 0 && <T color={C.accent}>{churnText(r.a, 0)}</T>}
+            {r.a > 0 && r.d > 0 && <T color={C.mute}>{' '}</T>}
+            {r.d > 0 && <T color={C.red}>{churnText(0, r.d)}</T>}
           </Box>
         )
       })}
@@ -296,13 +312,18 @@ export function Inspector({ ui, C, T, stats, open, width }: Section & { stats: S
               <T color={C.amber}>{duration(r.ms)}</T>
             </Box>
           )}
+          {r.usd !== undefined && (
+            <Box width={SLOW_W} flexShrink={0}>
+              <T color={C.amber}>{`$${r.usd.toFixed(2)}`}</T>
+            </Box>
+          )}
           {r.ms !== undefined && (
             <Box width={TAG_W} flexShrink={0}>
               <T color={C.mute}>{r.tool}</T>
             </Box>
           )}
           <Box flexGrow={1} flexShrink={1}>
-            <T color={open === 'errors' ? C.red : C.ink}>{tailOf(r.text, width - (r.time === undefined ? 0 : TIME_W) - (r.ms === undefined ? 0 : SLOW_W + TAG_W))}</T>
+            <T color={open === 'errors' ? C.red : C.ink}>{tailOf(r.text, width - (r.time === undefined ? 0 : TIME_W) - (r.ms === undefined ? 0 : SLOW_W + TAG_W) - (r.usd === undefined ? 0 : SLOW_W))}</T>
             {r.reason !== undefined && <T color={C.mute}>{`  ${r.reason}`}</T>}
           </Box>
         </Box>
