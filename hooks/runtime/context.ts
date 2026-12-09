@@ -11,12 +11,15 @@ import { Guard } from './guard'
 import { Hud } from './hud'
 import { LimitWarnings } from './limits'
 import { LiveFeed } from './live'
+import { Look } from './look'
 import { ContextForecast } from './forecast'
 import { Pace } from './pace'
+import { Saver } from './saver'
 import { Scene } from './scene'
 import { SoundBoard } from './sound'
 import { SpendMeter, WeekSpend } from './spend'
 import { StallWatch } from './stall'
+import { Stress } from './stress'
 import { FailureStreaks } from './streaks'
 import { Surfaces } from './surfaces'
 
@@ -39,6 +42,12 @@ export type Context = {
   readonly sound: SoundBoard
   /** Guard mode, as last read from the store. */
   readonly guard: Guard
+  /** The saver: its settings, the calls it has seen answered, and the holds waiting on the person. */
+  readonly saver: Saver
+  /** The intensity, the layout and the accessibility settings. */
+  readonly look: Look
+  /** How worked-up the HUD is: the threat and what is held set it, a failure flashes it. */
+  readonly stress: Stress
   readonly forecast: ContextForecast
   readonly streaks: FailureStreaks
   /** Time each call spent waiting on the person to allow it, kept out of its duration. */
@@ -58,12 +67,13 @@ export type Context = {
 
 export function createContext(): Context {
   const guard = new Guard()
+  const saver = new Saver()
   return {
     motion: new Motion(),
     scene: new Scene(),
     live: new LiveFeed(),
     flow: new FlowMeter(METER_COLUMNS),
-    hud: new Hud(guard),
+    hud: new Hud(guard, saver),
     surfaces: new Surfaces(),
     appearance: new Appearance(),
     limits: new LimitWarnings(),
@@ -72,6 +82,9 @@ export function createContext(): Context {
     budget: new BudgetWatch(),
     sound: new SoundBoard(),
     guard,
+    saver,
+    look: new Look(),
+    stress: new Stress(),
     forecast: new ContextForecast(),
     streaks: new FailureStreaks(),
     asks: new PermissionAsks(),

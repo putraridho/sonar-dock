@@ -5,6 +5,7 @@ import { spendOf } from './budget'
 import { churnText } from './churn'
 import { clip } from './costly'
 import { warmth } from './heat'
+import { hogsLine, savedLine } from './saver'
 import { spendLine } from './spend'
 import { testsLine } from './tests'
 import { threatName } from './threat'
@@ -46,7 +47,7 @@ export function debriefLines(s: Stats, costUsd: number | null, watchMs: number, 
   const priciest = s.costly?.[0]
   const close = [`peak threat ${threatName(s.peak ?? 0).toLowerCase()}`]
   if (costUsd !== null) close.push(spendOf(costUsd, budgetUsd, extra.week ?? null))
-  const optional = [spendLine(s.spend), testsLine(s.tests), extra.tune ?? null].filter((l): l is string => l !== null)
+  const optional = [spendLine(s.spend), savedLine(s.saved), hogsLine(s.hogs), testsLine(s.tests), extra.tune ?? null].filter((l): l is string => l !== null)
   return [head, counts.join(' · '), ...(kinds.length ? [kinds.join(' · ')] : []), ...(longest?.ms ? [`longest ${duration(longest.ms)} ▸ ${longest.tool} ${longest.detail}`] : []), ...(priciest ? [priciestLine(priciest)] : []), ...optional, close.join(' · ')]
 }
 

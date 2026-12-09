@@ -3,14 +3,15 @@
 // They reach the engine only through `Ports`, which the session's start hands them.
 
 import { ALERT_LEVEL } from '../domain/threat'
+import { quantized } from '../domain/stress'
 import { FRAME_MS } from '../motion/frame'
 import { encodeCells } from '../raster/cells'
 import { drawCore } from '../raster/core'
-import { drawRadar } from '../raster/radar'
 import { drawMeter, drawShimmer } from '../raster/strips'
 import type { Context } from '../runtime/context'
 import { METER_COLUMNS } from '../runtime/context'
 import { FLOW_SAMPLE_MS } from '../runtime/flow'
+import { scopeCells } from '../runtime/fx'
 import { PANE } from '../runtime/hud'
 
 export const SHIMMER_COLUMNS = 28
@@ -18,6 +19,8 @@ const IDLE_FRAME_EVERY = 4
 const MODE_SYNC_MS = 60_000
 const THREAT_COOLDOWN_MS = 20_000
 const STALL_CHECK_MS = 5000
+const FX_CHECK_MS = 120
+const HUM_MS = 2200
 
 /** What the loops may do to the engine. */
 export type Ports = {
@@ -30,6 +33,10 @@ export type Ports = {
   clearAlert: () => void
   syncMode: () => void
   toast: (text: string) => void
+  /** The stress and flash the pane should be drawn at changed: it draws again. */
+  publishFx: (key: number) => void
+  /** A soft pulse while Claude works. */
+  hum: () => void
 }
 
 export function startLoops(io: Ports, ctx: Context): void {
@@ -44,7 +51,8 @@ export function startLoops(io: Ports, ctx: Context): void {
   const animate = (draw: () => void) => {
     let tick = 0
     io.every(FRAME_MS, () => {
-      if (scene.isIdle && ++tick % IDLE_FRAME_EVERY !== 0) return
+      // Idle, or with reduced motion, a quarter of the frames: the screen moves less.
+      if ((scene.isIdle || ctx.look.access.isReduced) && ++tick % IDLE_FRAME_EVERY !== 0) return
       draw()
     })
   }
@@ -52,7 +60,7 @@ export function startLoops(io: Ports, ctx: Context): void {
   animate(() => {
     const radar = surfaces.radar
     if (!radar) return
-    const cells = encodeCells(drawRadar(radar.columns, radar.rows, scene.now(), hud.blips, hud.level, appearance.current, scene.activity === 'waiting'))
+    const cells = encodeCells(scopeCells(ctx, radar.columns, radar.rows, scene.now()))
     blit(PANE, 'radar', cells, () => (surfaces.radar = null))
   })
 
@@ -61,7 +69,7 @@ export function startLoops(io: Ports, ctx: Context): void {
     if (!band) return
     const t = scene.now()
     const [label, note] = scene.caption(agents.workingCount(Date.now()))
-    const cells = encodeCells(drawCore(band.columns, t, scene.activity, scene.kind, appearance.current, label, note, scene.spans(t)))
+    const cells = encodeCells(drawCore(band.columns, t, scene.activity, scene.kind, appearance.current, label, note, scene.spans(t), ctx.stress.value(Date.now(), ctx.look.effects.escalate)))
     blit(band.id, 'core', cells, () => (surfaces.band = null))
   })
 
@@ -103,6 +111,24 @@ export function startLoops(io: Ports, ctx: Context): void {
   })
 
   io.every(MODE_SYNC_MS, io.syncMode)
+
+  // The pane and the chat are drawn again as the stress rises and falls, or a failure flashes: only
+  // when it would look different, so a settled HUD costs nothing.
+  let shownFx = -1
+  io.every(FX_CHECK_MS, () => {
+    const t = Date.now()
+    const e = ctx.look.effects
+    ctx.stress.setLevel(hud.level)
+    const key = quantized(ctx.stress.value(t, e.escalate), e.flash ? ctx.stress.flashValue(t) : 0)
+    if (key === shownFx) return
+    shownFx = key
+    io.publishFx(key)
+  })
+
+  // The ambient hum, at combat with sound on, while Claude works.
+  io.every(HUM_MS, () => {
+    if (ctx.look.effects.hum && !scene.isIdle) io.hum()
+  })
 
   // A call running far past what calls like it usually take is named once; its wait on the person is not its run.
   io.every(STALL_CHECK_MS, () => {

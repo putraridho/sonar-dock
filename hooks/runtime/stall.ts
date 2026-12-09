@@ -8,6 +8,11 @@ export class StallWatch {
   private readonly samples = new Map<string, number[]>()
   private readonly named = new Set<string>()
 
+  /** Whether a call in flight has crossed its line and is still running. */
+  get isStalled(): boolean {
+    return this.named.size > 0
+  }
+
   begin(id: string, key: string, at: number): void {
     this.running.set(id, { key, at })
   }

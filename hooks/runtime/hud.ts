@@ -15,15 +15,23 @@ export const BOOT_LINES = [
   'LOADING THREAT MATRIX',
   'SYNCING WITH CLAUDE CORE',
   'ARMING TELEMETRY',
+  'RECALLING SESSION HISTORY',
 ] as const
 
 const MAX_BLIPS = 40
 
 export class Hud {
   readonly blips: Blip[] = []
+  /** The contact a call held for the person is shown as, and when the lock began. */
+  lock: { id: string; blip: Blip; at: number } | null = null
+  /** While the replay is open, what the radar shows in place of the live scope. */
+  replay: { blips: Blip[]; ages: number[]; level: number } | null = null
   private threat = 0
 
-  constructor(private readonly guard: { readonly isOn: boolean } = { isOn: false }) {}
+  constructor(
+    private readonly guard: { readonly isOn: boolean } = { isOn: false },
+    private readonly saver: { readonly isOn: boolean; readonly isBudgetHold: boolean } = { isOn: false, isBudgetHold: false },
+  ) {}
 
   get level(): number {
     return this.threat
@@ -53,9 +61,22 @@ export class Hud {
     return blip
   }
 
+  // A call is held for the person: its contact is locked on until the hold is over.
+  lockOn(id: string, kind: ToolKind, tag: string, born: number, agent?: number): void {
+    this.release()
+    this.lock = { id, blip: this.addBlip(kind, tag, born, agent), at: born }
+  }
+
+  // The hold on call `id` is over (any hold, with no id).
+  release(id?: string): void {
+    if (this.lock === null || (id !== undefined && this.lock.id !== id)) return
+    this.lock.blip.isLive = false
+    this.lock = null
+  }
+
   statusText(text = 'STANDBY'): string {
     const named = this.threat >= SHOWN_LEVEL ? ` · THREAT ${threatName(this.threat)}` : ''
-    return `◉ SONAR DOCK ▸ ${text}${named}${this.guard.isOn ? ' · ⛨ GUARD' : ''}`
+    return `◉ SONAR DOCK ▸ ${text}${named}${this.guard.isOn ? ' · ⛨ GUARD' : ''}${this.saver.isOn ? ' · ♻ SAVER' : ''}${this.saver.isBudgetHold ? ' · ⏸ HOLD' : ''}`
   }
 }
 

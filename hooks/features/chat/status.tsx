@@ -12,7 +12,7 @@ import { decode } from '../../motion/effects'
 import { encodeCells } from '../../raster/cells'
 import { drawMeter, drawTimeline, timelineLanes } from '../../raster/strips'
 import { duration, plural, sweepClock } from '../../text/format'
-import { SWATCHES } from '../../theme/palette'
+import { SWATCHES, mixHex } from '../../theme/palette'
 import type { Context } from '../../runtime/context'
 import { METER_COLUMNS } from '../../runtime/context'
 import { INITIAL } from '../../runtime/state'
@@ -26,6 +26,7 @@ const mode = atom({ plugin: 'sonar-dock', key: 'mode' } as const, INITIAL.mode)
 const skin = atom({ plugin: 'sonar-dock', key: 'skin' } as const, INITIAL.skin)
 const turns = atom({ plugin: 'sonar-dock', key: 'turns' } as const, INITIAL.turns)
 const reserves = atom({ plugin: 'sonar-dock', key: 'reserves' } as const, INITIAL.reserves)
+const fx = atom({ plugin: 'sonar-dock', key: 'fx' } as const, INITIAL.fx)
 
 /** A turn's record matches its DONE row when their durations agree this closely. */
 const RECORD_MATCH_MS = 1500
@@ -42,7 +43,8 @@ function claimRecord(records: readonly TurnRecord[], claims: Map<string, string>
   return best
 }
 
-export function installStatusRows(on: On, { motion, scene, surfaces, flow, turn }: Context): void {
+export function installStatusRows(on: On, ctx: Context): void {
+  const { motion, scene, surfaces, flow, turn } = ctx
   on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     const sm = e.props.mode
     scene.follow(sm, surfaces.isToolRunning)
@@ -61,6 +63,8 @@ export function installStatusRows(on: On, { motion, scene, surfaces, flow, turn 
     const m = await read($, mode)
     const C = SWATCHES[m]
     const res = await read($, reserves)
+    // Worked up, the line flushes toward red as the pane does.
+    const stress = ctx.look.effects.escalate ? Math.floor((await read($, fx)) / 100) / 20 : 0
     const label = message ?? word.toUpperCase()
     const d = decode(label, motion.entrance(`${e.requestId}:${label}`, 600))
     const parts = [`T+${sweepClock(Math.max(0, t - started))}`]
@@ -73,7 +77,7 @@ export function installStatusRows(on: On, { motion, scene, surfaces, flow, turn 
     return (
       <Box flexDirection="row" marginTop={1}>
         <Raster key="pulse" columns={METER_COLUMNS} rows={1} cells={encodeCells(drawMeter(METER_COLUMNS, flow.readings, surfaces.meterKind, m))} />
-        <Text color={message ? C.amber : C.accent} bold>
+        <Text color={message ? C.amber : mixHex(C.accent, C.red, stress * 0.85)} bold>
           {` ${message ? '⚠ ' : ''}${d.done}`}
           <Text color={C.ink}>{d.hot + d.head}</Text>
         </Text>

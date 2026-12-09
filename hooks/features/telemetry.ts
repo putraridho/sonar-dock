@@ -6,7 +6,7 @@ import { atom, read, update } from 'claude-code'
 
 import type { LogLine, Mark, Reserves, Stats, TurnRecord } from '../../types'
 import { DONE_KEY, DONE_SIGNAL_MS, awayOptions, turnSignal } from '../domain/attention'
-import { PROMPT_KIND, compactionLine, describeCall, failureOf, isCall, isFromPerson, isRepeatPrompt, promptLine, tagOf } from '../domain/calls'
+import { PROMPT_KIND, compactionLine, describeCall, failureOf, isCall, isFromPerson, isRepeatPrompt, promptLine, stoppedLine, tagOf } from '../domain/calls'
 import { churnOf } from '../domain/churn'
 import type { Churn } from '../domain/churn'
 import { costed, promptOf, turnCost } from '../domain/costly'
@@ -15,6 +15,7 @@ import { compactToast } from '../domain/forecast'
 import { warmed } from '../domain/heat'
 import { HISTORY_KEY, entryOf, historyOf, isActive, upserted, weekSpend } from '../domain/history'
 import { trailed } from '../domain/replay'
+import { HOG_FLOOR_TOKENS, fileSignature, hogToast, hogged, isStateChanging, repeatOf, repeatReason, stopToast, stopWords, stopped, tokensOf } from '../domain/saver'
 import { slowed } from '../domain/slow'
 import { stallKey } from '../domain/stall'
 import { isTestCommand, testAlert, tested } from '../domain/tests'
@@ -26,8 +27,12 @@ import type { Threat } from '../domain/threat'
 import { TOOLS, toolKind } from '../domain/tools'
 import type { ToolKind } from '../domain/tools'
 import { fiveHourPercent, toReserves } from '../domain/usage'
+import type { Repeat } from '../domain/saver'
 import { fit } from '../text/format'
 import type { Context } from '../runtime/context'
+import { sound } from './sounds'
+import { tell } from './tell'
+import type { Began } from '../runtime/saver'
 import { INITIAL, LOG_LIMIT, MARK_LIMIT, TURN_LIMIT } from '../runtime/state'
 
 // State this file reads or writes.
@@ -37,6 +42,7 @@ const threat = atom({ plugin: 'sonar-dock', key: 'threat' } as const, INITIAL.th
 const alert = atom({ plugin: 'sonar-dock', key: 'alert' } as const, INITIAL.alert)
 const turns = atom({ plugin: 'sonar-dock', key: 'turns' } as const, INITIAL.turns)
 const reserves = atom({ plugin: 'sonar-dock', key: 'reserves' } as const, INITIAL.reserves)
+const lock = atom({ plugin: 'sonar-dock', key: 'lock' } as const, INITIAL.lock)
 
 const ALERT_TOAST_MS = 6000
 const STATUS_DETAIL = 40
@@ -52,6 +58,8 @@ export function installTelemetry(on: On, ctx: Context): void {
     const text = promptLine(e.text)
     const isRepeat = isRepeatPrompt(await read($, log), text, at)
     if (!isRepeat) await update($, stats, s => ({ ...s, turns: s.turns + 1, turnStartedAt: at }))
+    // A new turn: what the saver saw answered is no longer a sure thing in the context.
+    if (!isRepeat) ctx.saver.forget()
     if (!isRepeat && isFromPerson(e.origin)) {
       const asked: LogLine = { id: `prompt:${at}`, at, tool: 'YOU', detail: text, state: 'ok', kind: PROMPT_KIND }
       await update($, log, list => [...list, asked].slice(-LOG_LIMIT))
@@ -69,6 +77,8 @@ export function installTelemetry(on: On, ctx: Context): void {
     if (done.skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined) {
       await update($, log, list => [...list, compactionLine(Date.now())].slice(-LOG_LIMIT))
       ctx.forecast.reset()
+      // Nothing answered before the compaction is still there word for word.
+      ctx.saver.forget()
     }
     return done
   })
@@ -81,7 +91,15 @@ export function installTelemetry(on: On, ctx: Context): void {
   }).catch((_$, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
+    // The saver first: a call that repeats one already answered goes no further, and is no failure.
+    const screened = await screenCall($, ctx, e)
+    if (screened.stop !== null) return screened.stop
     const kind = toolKind(e.tool)
+    // The call was let go: whatever was held for it is held no more.
+    const wasLocked = ctx.hud.lock?.id === e.tool_use_id
+    ctx.hud.release(e.tool_use_id)
+    ctx.stress.release(e.tool_use_id)
+    if (wasLocked) await update($, lock, () => null)
     const detail = describeCall(e)
     const tag = tagOf(detail)
     const id = e.tool_use_id
@@ -105,6 +123,8 @@ export function installTelemetry(on: On, ctx: Context): void {
     })
 
     const isFailed = ran.isError === true || ran.deny !== undefined
+    // A failure flashes (where that is on): the radar jumps, the line it lands on lights up.
+    if (isFailed && ctx.look.effects.flash) ctx.stress.flash()
     const repeated = ctx.streaks.note(e.tool, isFailed)
     if (repeated) await raiseRepeat($, ctx, repeated)
     blip.isLive = false
@@ -117,7 +137,10 @@ export function installTelemetry(on: On, ctx: Context): void {
     // A call the person was asked about and let run: its rule counts toward a suggestion.
     const rule = ctx.asks.takeAsked(id) && ran.deny === undefined ? ruleOf(e.tool, e, ctx.guard.rules) : null
     if (rule !== null) void countApproval($, rule)
+    // A hold the person let go: the call it held ran.
+    if (ran.deny === undefined) ctx.saver.settle(id)
     await update($, stats, s => ({ ...tally(s, kind, isFailed, (e as { file_path?: unknown }).file_path, mark, churnOf(e.tool, e)), slow: slowed(s.slow ?? [], { ...mark, at: began, ms }) }))
+    if (!isFailed) await noteAnswer($, ctx, mark, agent, screened, tokensOf(ran.text))
     if (isFailed) await setThreat($, ctx, Math.max(hud.level, FAILURE_FLOOR))
     // A denied command never ran: it says nothing of the tests.
     if (ran.deny === undefined) await notePulse($, ctx, e, isFailed, repeated !== null)
@@ -130,7 +153,7 @@ export function installTelemetry(on: On, ctx: Context): void {
     if (s.turnStartedAt !== null) {
       const started = s.turnStartedAt
       const mine = (await read($, log)).filter(l => l.at >= started && isCall(l))
-      if (mine.length > 0) $.ui.toast(`✦ SWEEP COMPLETE ▸ ${Math.round((Date.now() - started) / 1000)}s · ${mine.length} ops · threat ${threatName(hud.level)}`)
+      if (mine.length > 0) await tell($, ctx, 'quiet', `✦ SWEEP COMPLETE ▸ ${Math.round((Date.now() - started) / 1000)}s · ${mine.length} ops · threat ${threatName(hud.level)}`)
       const record = recordOf(e.turnId, mine, started, e.durationMs, fiveHourPercent(await read($, reserves)))
       await update($, turns, all => [...all, record].slice(-TURN_LIMIT))
       if (e.agentId === undefined) await noteTurn($, ctx, started, mine.length, e.isAborted)
@@ -173,7 +196,7 @@ async function noteTurn($: EngineInterface, ctx: Context, started: number, ops: 
   }
   if (!isAborted) ctx.forecast.note(res.contextPercent)
   const left = ctx.forecast.soon(res.contextPercent)
-  if (left !== null) $.ui.toast(compactToast(left), { timeoutMs: ALERT_TOAST_MS })
+  if (left !== null) await tell($, ctx, 'notice', compactToast(left), ALERT_TOAST_MS)
 }
 
 // Keeps the session's entry in the history in the store: added, or refreshed if it is there. The
@@ -199,15 +222,55 @@ async function saveHistory($: EngineInterface, ctx: Context, endedId?: string): 
   }
 }
 
+/** What the saver made of a call that is about to run: a stop, or what to remember of it once answered. */
+type Screened = { stop: { deny: string } | null; repeat: Repeat | null; began: Began; sig: string | null }
+
+// The saver looks at a call before it runs. With it on, a call that repeats one answered this turn
+// (same file unchanged, same search or read-only command with nothing changed since) is refused
+// with a word to Claude; the stop is counted, drawn in the log and toasted. Any trouble reading the
+// file's state lets the call go: the saver never stops what it cannot be sure of.
+async function screenCall($: EngineInterface, ctx: Context, e: { tool: string; agentId?: string | undefined }): Promise<Screened> {
+  const began = ctx.saver.begin(isStateChanging(e.tool, e))
+  const none: Screened = { stop: null, repeat: null, began, sig: null }
+  if (!ctx.saver.isOn) return none
+  try {
+    const repeat = repeatOf(e.tool, e, e.agentId)
+    if (repeat === null) return none
+    const sig = repeat.path === null ? null : fileSignature(await $.fs.stat(repeat.path).catch(() => undefined))
+    const hit = ctx.saver.check(repeat, sig, began)
+    if (hit === null) return { stop: null, repeat, began, sig }
+    const at = Date.now()
+    const mark: Mark = { at, tool: TOOLS[toolKind(e.tool)].tag, detail: repeat.label, tokens: hit.tokens }
+    await update($, stats, s => ({ ...s, saved: stopped(s.saved, mark) }))
+    await update($, log, list => [...list, stoppedLine(at, stopWords(repeat, hit.tokens), began.n)].slice(-LOG_LIMIT))
+    await tell($, ctx, 'quiet', stopToast(repeat, hit.tokens), ALERT_TOAST_MS)
+    return { stop: { deny: repeatReason(repeat) }, repeat, began, sig }
+  } catch {
+    return none
+  }
+}
+
+// A call was answered: with the saver on, what it returned joins what is known to be in the context;
+// and an output that took a great deal of room is kept for the hogs list (and toasted, once in a while).
+// Only the main loop's: a subagent's output fills a context of its own.
+async function noteAnswer($: EngineInterface, ctx: Context, mark: Mark, agent: number | undefined, screened: Screened, tokens: number): Promise<void> {
+  if (screened.repeat !== null) ctx.saver.remember(screened.repeat, screened.began, screened.sig, tokens)
+  if (agent !== undefined || tokens < HOG_FLOOR_TOKENS) return
+  const big: Mark = { ...mark, tokens }
+  await update($, stats, s => ({ ...s, hogs: hogged(s.hogs, big) }))
+  if (ctx.saver.isHogToastDue(tokens, Date.now())) await tell($, ctx, 'quiet', hogToast(big), ALERT_TOAST_MS)
+}
+
 // A call that matches the threat matrix raises the level by its weight and sounds the alarm: a red
 // alert for the dangerous ones, a caution for the rest.
 async function raiseAlarm($: EngineInterface, ctx: Context, tool: string, input: unknown): Promise<void> {
   const danger = threatOf(tool, input, ctx.guard.rules)
   if (!danger) return
-  await setThreat($, ctx, ctx.hud.level + danger.step)
+  // A red alert has its own klaxon: no rising tone before it.
+  await setThreat($, ctx, ctx.hud.level + danger.step, danger.step >= DANGER_STEP)
   await update($, alert, () => danger.name)
   const word = danger.step >= DANGER_STEP ? 'RED ALERT' : 'CAUTION'
-  $.ui.toast(`⚠ ${word} ▸ ${danger.name} DETECTED`, { timeoutMs: ALERT_TOAST_MS })
+  await tell($, ctx, danger.step >= DANGER_STEP ? 'urgent' : 'notice', `⚠ ${word} ▸ ${danger.name} DETECTED`, ALERT_TOAST_MS)
   // Only a red alert sounds the klaxon: a caution, and a run of failures, stay quiet.
   if (danger.step >= DANGER_STEP) sound($, ctx, 'klaxon')
 }
@@ -216,12 +279,15 @@ async function raiseAlarm($: EngineInterface, ctx: Context, tool: string, input:
 async function raiseRepeat($: EngineInterface, ctx: Context, repeat: Threat): Promise<void> {
   await setThreat($, ctx, ctx.hud.level + repeat.step)
   await update($, alert, () => repeat.name)
-  $.ui.toast(`⚠ ${repeat.name}`, { timeoutMs: ALERT_TOAST_MS })
+  await tell($, ctx, 'notice', `⚠ ${repeat.name}`, ALERT_TOAST_MS)
 }
 
 // Sets the threat level, and the session's peak and the replay's trail with it.
-async function setThreat($: EngineInterface, ctx: Context, level: number): Promise<void> {
+async function setThreat($: EngineInterface, ctx: Context, level: number, isSilent = false): Promise<void> {
+  const before = ctx.hud.level
   const set = await update($, threat, () => ctx.hud.setLevel(level))
+  // A level climbed: a rising tone (with sound on, at tactical and combat).
+  if (set > before && !isSilent && ctx.look.effects.layeredSound) sound($, ctx, 'rise')
   const at = Date.now()
   await update($, stats, s => ({ ...s, peak: Math.max(set, s.peak ?? 0), trail: trailed(s.trail, at, set) }))
 }
@@ -283,20 +349,5 @@ function recordOf(id: string, lines: readonly LogLine[], started: number, ms: nu
     errors: lines.filter(l => l.state === 'err').length,
     fiveHour,
     calls: lines.slice(-RECORDED_CALLS).map(l => ({ s: l.at - started, e: (l.end ?? Date.now()) - started, k: l.kind ?? 'other', f: l.state === 'err', a: l.agent })),
-  }
-}
-
-// Plays the sound for `kind` if the setting and the throttle allow. It is not awaited (a clip
-// resolves at its length) and a failure is ignored: a sound must never break a hook.
-function sound($: EngineInterface, ctx: Context, kind: SoundKind): void {
-  try {
-    const asset = ctx.sound.pick(kind, Date.now())
-    if (asset === null) return
-    // Where the engine has no player (Linux, Windows), the system's own plays the clip.
-    const command = ctx.sound.command(asset)
-    if (command !== null) $.process.run(command, { timeoutMs: 10_000 }).catch(() => undefined)
-    else $.audio.play({ asset }).catch(() => undefined)
-  } catch {
-    // No sound is not a failure.
   }
 }

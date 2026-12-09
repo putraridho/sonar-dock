@@ -29,7 +29,7 @@ export type Theme = {
   tools: Readonly<Record<ToolKind, number>>
 }
 
-export const THEMES: Readonly<Record<Mode, Theme>> = {
+const BASE: Readonly<Record<Mode, Theme>> = {
   dark: {
     screen: 0x0b1411,
     ink: 0xd6e8e0,
@@ -92,6 +92,41 @@ export const THEMES: Readonly<Record<Mode, Theme>> = {
       other: 0x3a4a43,
     },
   },
+}
+
+function cloneOf(theme: Theme): Theme {
+  return { ...theme, threat: [...theme.threat], tools: { ...theme.tools } }
+}
+
+/** The palettes in force: the base ones, as accessibility settings change them (see applyAccess). */
+export const THEMES: Readonly<Record<Mode, Theme>> = { dark: cloneOf(BASE.dark), light: cloneOf(BASE.light) }
+
+/** The accessibility settings that change the palette: stronger contrast, and colors that do not lean on red against green. */
+export type Access = { contrast: boolean; safe: boolean }
+
+// Colors for a viewer who cannot tell red from green: the calm end is a cyan or blue, the hot end a
+// magenta, with amber and orange between; the alert color is a pink-red that stays apart from green.
+const SAFE: Readonly<Record<Mode, Partial<Theme>>> = {
+  dark: { accent: 0x4fd8ff, red: 0xff5fa8, threat: [0x4fd8ff, 0x9bc4ff, 0xffd25a, 0xff9a4a, 0xff4da6, 0xff4da6] },
+  light: { accent: 0x005f8f, red: 0xb0105f, threat: [0x005f8f, 0x3a5fb0, 0x8f5a00, 0xa84400, 0xb0105f, 0xb0105f] },
+}
+
+// Stronger contrast: text at full strength, the muted colors lifted, the dimmest dots brighter.
+const CONTRAST: Readonly<Record<Mode, Partial<Theme>>> = {
+  dark: { ink: 0xffffff, mute: 0xb9d2c8, label: 0x9fd0bc, track: 0x3a5548, grid: 0x4fb890, floor: 0.5 },
+  light: { ink: 0x000000, mute: 0x1f2e27, label: 0x24372e, track: 0xa9bdb4, grid: 0x3d6b58, floor: 0.8 },
+}
+
+// Sets the palettes in force from the base ones and the settings. The rasters read THEMES and the
+// interface SWATCHES each time they draw, so a change shows on the next frame.
+export function applyAccess(access: Access): void {
+  for (const mode of ['dark', 'light'] as const) {
+    const theme = cloneOf(BASE[mode])
+    if (access.safe) Object.assign(theme, SAFE[mode])
+    if (access.contrast) Object.assign(theme, CONTRAST[mode])
+    Object.assign(THEMES[mode], theme)
+    Object.assign(SWATCHES[mode], swatchOf(THEMES[mode]))
+  }
 }
 
 type ColorKey = { [K in keyof Theme]: Theme[K] extends number ? (K extends 'floor' ? never : K) : never }[keyof Theme]

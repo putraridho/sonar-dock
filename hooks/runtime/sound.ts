@@ -1,7 +1,7 @@
 // The sound setting, and which clip to play: nothing while it is off, nothing while a recent sound
 // holds the floor.
 
-import { SOUND_ASSETS, isAllowed, playerCommand } from '../domain/sound'
+import { SOUND_ASSETS, holdsFloor, isAllowed, playerCommand } from '../domain/sound'
 import type { Platform, SoundKind } from '../domain/sound'
 
 export class SoundBoard {
@@ -14,7 +14,7 @@ export class SoundBoard {
   // The clip to play for `kind` now, or null when sound is off or the sound is held back.
   pick(kind: SoundKind, now: number): string | null {
     if (!this.isOn || !isAllowed(kind, this.last, now)) return null
-    this.last = { kind, at: now }
+    if (holdsFloor(kind)) this.last = { kind, at: now }
     return SOUND_ASSETS[kind]
   }
 

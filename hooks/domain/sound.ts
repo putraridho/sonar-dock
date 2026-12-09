@@ -1,14 +1,21 @@
 // Sonar sounds: what /sonar sound accepts, which clip belongs to which event, and when a clip is
 // held back so that sounds do not pile up.
 
-/** The three sounds: a ping when Claude needs you, a klaxon for a red alert, a chirp for a long turn done. */
-export type SoundKind = 'ping' | 'klaxon' | 'chirp'
+/**
+ * The sounds: a ping when Claude needs you, a klaxon for a red alert, a chirp for a long turn done;
+ * and, at tactical and combat, a rise as the threat climbs a level, a lock as a call is held for
+ * you, and (combat only) a soft hum while Claude works.
+ */
+export type SoundKind = 'ping' | 'klaxon' | 'chirp' | 'rise' | 'lock' | 'hum'
 
 /** The clips, as paths from the mod's root (what `$.audio.play({ asset })` takes). */
 export const SOUND_ASSETS: Readonly<Record<SoundKind, string>> = {
   ping: 'sounds/ping.wav',
   klaxon: 'sounds/klaxon.wav',
   chirp: 'sounds/chirp.wav',
+  rise: 'sounds/rise.wav',
+  lock: 'sounds/lock.wav',
+  hum: 'sounds/hum.wav',
 }
 
 /** The store key of the setting. */
@@ -40,10 +47,16 @@ export function soundReport(isOn: boolean): string {
 export const SOUND_INVALID = 'Sonar Dock sound: say /sonar sound on or /sonar sound off.'
 
 // Whether a sound plays now, given the last one that did: a klaxon is let through over any other
-// sound (it is the alert), and every other sound waits out the gap after any sound.
+// sound (it is the alert), and every other sound waits out the gap after any sound. The hum is the
+// quietest: it waits out the gap too, but never holds the floor, so it cannot keep a real sound out.
 export function isAllowed(kind: SoundKind, last: { kind: SoundKind; at: number } | null, now: number): boolean {
   if (last === null || now < last.at || now - last.at >= SOUND_GAP_MS) return true
   return kind === 'klaxon' && last.kind !== 'klaxon'
+}
+
+/** The hum is not a sound that takes the floor. */
+export function holdsFloor(kind: SoundKind): boolean {
+  return kind !== 'hum'
 }
 
 // The sound a finished turn earns, or null: one that signals at all and ran long enough.

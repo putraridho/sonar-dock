@@ -2,6 +2,29 @@
 
 What changed in each version of Sonar Dock, newest first.
 
+## 1.0.0 — 2026-12-09
+
+A HUD that rises with the threat, a pane with tabs and settings, and a dock that saves you money.
+
+- Tabs: the pane has Live, Session, History, Guard and Settings, each a button. Every setting is a button too, so nothing needs a command to remember; the commands stay as shortcuts, and `/sonar settings` or `/sonar tab guard` open the pane on a tab.
+- Rises with the threat: at the default `tactical` intensity the pane takes a tint of red and its rules go amber, then red, as the threat climbs; the radar's beam and rings flush from green through amber to red and the beam speeds up; contacts leave a vector line back to the center; the core and the spinner flush too; a failure flashes on its line. It rises in under a second and fades over about five. `/sonar intensity calm|tactical|combat` sets how much: calm leaves the screen as it was, combat adds a vignette and scanlines on the radar, a jump with a failure, an ambient hum and every notice toasted.
+- Target lock: a call held for you (guard, the saver, any permission prompt) is ringed on the radar by brackets that close on it with a crosshair through it, a `TARGET LOCKED` card says what it is and why, a `HELD` line follows you across the tabs, and the alert holds until it is answered. The prompt itself is still the engine's: the card says where to answer.
+- Mission report: the Session tab counts the session's figures up from zero, then gives a rating from S to C with its verdict and the medals it earned (clean sweep, under budget, steady hand, green board, frugal), above every list the totals open. `/sonar debrief` puts it up when the pane is open.
+- Settings panel: the palette, the intensity, the layout, the accessibility settings, sound, and budget presets for the session and the week.
+- History and Guard tabs: the sessions kept with the week's total, this session against the last and the week's average, and export to CSV or JSON; guard, the saver and the budget hold as switches, your own rules each with a button to remove it, what the saver stopped, and the allow rules worth adding.
+- Notices in tiers: urgent ones (Claude needs you, a red alert, a call held, a budget reached) are always toasted; notices unless the HUD is calm; quiet ones (a sweep complete, a stopped repeat, a big output) only at combat. All are kept in the Live tab's notices, with a button to clear them.
+- Layouts: `full`, `compact` (no radar, the latest lines) and `focus` (one large word, `H E L D` when a call is held); `auto` picks from the room, and `/sonar layout` chooses.
+- Welcome tour on the first run, and `/sonar tour` to see it again. The boot sequence reads out what it found: the platform, palette and intensity, the threat matrix, the usage reading, what is armed, and the sessions on record.
+- Accessibility: `/sonar access motion reduced` stills decoding text, flashes, shake and the hum, redraws at a quarter of the rate and turns the beam slowly; `contrast high` raises text and muted colors; `colors safe` swaps red and green for a blue-to-magenta scale. The threat is also drawn as a shape, `▮▮▮▯▯`.
+- The replay scrubs the radar as well as the log: the scope shows the contacts as they stood at the cursor. A stalled call flatlines the signal strip in red.
+- Sounds: with sound on, a rising tone as the threat climbs a level, a lock tone as a call is held, and, at combat, a soft hum while Claude works.
+- Fixed: a setting changed by command now redraws an open pane at once.
+- Saver: `/sonar saver on` stops a call that repeats one already answered this turn, with a word to Claude saying why: a `Read` of a file that has not changed since, a `Grep` or `Glob`, or a read-only shell command (`git status`, `ls`) with nothing changed since. A stop is no failure, never counts as an error and does not raise the threat. The first repeat is stopped; asked again at once, the call runs, so what Claude truly needs it gets. Off by default, kept across sessions, shown as ♻ SAVER.
+- Loop breaker: with the saver on, three failed calls in a row from one tool (and again at six) put the next call of that tool to you; where no one can be asked it is refused with a word to Claude to try a different way.
+- Budget hold: `/sonar budget hold on` puts every call to you once the session's budget or the weekly one is reached, instead of only warning; let one run and calls go on until the spend rises a tenth of the budget more. Off by default, shown as ⏸ HOLD.
+- Savings ledger: the activity log draws a rule where a repeat was stopped, a toast says how many tokens it spared (an estimate, four characters to a token), the pane's totals gain a `saved ≈14k tok` entry that opens the latest stops, and the debrief and `/sonar saver` give the sum, with loop pauses and budget holds.
+- Context hogs: the pane's totals gain a `hogs` entry that opens the calls whose output took most room in the context, biggest first, with about how many tokens; a toast names one of 15k tokens or more; the debrief names the top two. Always on, main loop only.
+
 ## 0.12.0 — 2026-12-09
 
 The dock learns your habits, counts the cost, and replays the watch.

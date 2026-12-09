@@ -4,7 +4,7 @@
 import { ALERT_LEVEL } from '../domain/threat'
 import { TOOLS } from '../domain/tools'
 import type { ToolKind } from '../domain/tools'
-import { TAU, noise } from '../lib/math'
+import { TAU, clamp01, noise, smooth } from '../lib/math'
 import { THEMES, mix, toolColor } from '../theme/palette'
 import type { Mode } from '../theme/palette'
 import { CellGrid, DEFAULT } from './cells'
@@ -23,8 +23,29 @@ export type Blip = {
   agent?: number
 }
 
+/** What the radar shows beyond the scope itself: how worked-up the HUD is, and what it does about it. */
+export type RadarFx = {
+  /** 0 calm → 1 red alert; the beam and rings flush from green through amber to red. */
+  stress: number
+  /** A failure's flash, 1 → 0: a wash of red, and a jump of the scope where shake is on. */
+  flash: number
+  effects: { trails: boolean; vignette: boolean; scanlines: boolean; shake: boolean }
+  /** The contact held for the person: brackets close on it and a crosshair runs through it. */
+  lock: { blip: Blip; at: number } | null
+  /** A call is stalled: the signal strip goes flat, in red. */
+  isStalled: boolean
+  /** The beam's bearing, where the caller keeps it (it speeds up with stress); else it follows the clock. */
+  sweep?: number
+}
+
+export const CALM_FX: RadarFx = { stress: 0, flash: 0, effects: { trails: false, vignette: false, scanlines: false, shake: false }, lock: null, isStalled: false }
+
 const BLIP_LIFE_MS = 60_000
-const SWEEP_RAD_PER_S = 1.4
+/** Trails are drawn for contacts this young. */
+const TRAIL_MS = 20_000
+/** The brackets of a lock take this long to close. */
+const LOCK_CLOSE_MS = 900
+export const SWEEP_RAD_PER_S = 1.4
 const LEGEND: readonly ToolKind[] = ['bash', 'edit', 'read', 'search', 'agent', 'web']
 const LEGEND_ROWS = 7
 
@@ -57,7 +78,35 @@ function dotNoise(x: number, y: number, seed: number): number {
 
 type Spot = { x: number; y: number; blip: Blip; heat: number }
 
-export function drawRadar(columns: number, rows: number, now: number, blips: readonly Blip[], threat: number, mode: Mode = 'dark', isWaiting = false): Uint32Array {
+// Where the HUD is worked up the rim of the scope shows it: the edges darken toward red (vignette),
+// alternate rows dim (scanlines), and a failure washes the whole scope red for a moment.
+function edgeEffects(cells: CellGrid, P: (typeof THEMES)[Mode], stress: number, fx: RadarFx): void {
+  const { vignette, scanlines } = fx.effects
+  if (!vignette && !scanlines && fx.flash <= 0) return
+  const w = cells.words
+  const mx = (cells.columns - 1) / 2
+  const my = (cells.rows - 1) / 2
+  for (let row = 0; row < cells.rows; row++) {
+    for (let col = 0; col < cells.columns; col++) {
+      const i = cells.at(col, row) * 3
+      let fg = w[i + 1]!
+      let bg = w[i + 2]!
+      const d = Math.max(Math.abs(col - mx) / (mx || 1), Math.abs(row - my) / (my || 1))
+      const edge = vignette ? smooth((d - 0.7) / 0.3) * (0.15 + 0.5 * stress) : 0
+      const wash = fx.flash * 0.4
+      const k = clamp01(edge + wash)
+      if (k > 0) {
+        if (fg !== DEFAULT) fg = mix(fg, P.red, k)
+        if (bg !== DEFAULT) bg = mix(bg, P.red, k * 0.45)
+      }
+      if (scanlines && row % 2 === 1 && fg !== DEFAULT) fg = mix(fg, P.screen, 0.3)
+      w[i + 1] = fg
+      w[i + 2] = bg
+    }
+  }
+}
+
+export function drawRadar(columns: number, rows: number, now: number, blips: readonly Blip[], threat: number, mode: Mode = 'dark', isWaiting = false, fx: RadarFx = CALM_FX): Uint32Array {
   const P = THEMES[mode]
   const bg = P.isClear ? DEFAULT : P.screen
   const colorOf = (b: Blip) => (b.isFailed ? P.red : toolColor(P, b.kind))
@@ -65,16 +114,25 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
   const W = dots.width
   const H = dots.height
   const scopeH = Math.min(H, SCOPE_ROWS * 4)
-  const cx = W / 2
-  const cy = scopeH / 2
-  const R = Math.min(cx - 8, cy - 6)
-  const sweep = sweepAngle(now)
+  // A failure's flash shakes the scope for a moment, where shake is on.
+  const shake = fx.effects.shake && fx.flash > 0 ? (noise(Math.floor(now / 40) * 3.1) - 0.5) * 5 * fx.flash : 0
+  const cx = W / 2 + shake
+  const cy = scopeH / 2 + (fx.effects.shake && fx.flash > 0 ? (noise(Math.floor(now / 40) * 7.7) - 0.5) * 3 * fx.flash : 0)
+  const R = Math.min(W / 2 - 8, scopeH / 2 - 6)
+  const sweep = fx.sweep ?? sweepAngle(now)
   const pulse = (Math.sin(now / 180) + 1) / 2
   const isAlert = threat >= ALERT_LEVEL
+  const s = clamp01(fx.stress)
   // Blocked on the person: the beam and the rings turn amber, a red alert still wins.
   const isCalling = isWaiting && !isAlert
-  const beam = isAlert ? mix(P.accent, P.red, 0.75) : isCalling ? mix(P.accent, P.amber, 0.8) : P.accent
-  const grid = isAlert ? mix(P.grid, P.red, 0.3 + 0.5 * pulse) : isCalling ? mix(P.grid, P.amber, 0.3 + 0.5 * pulse) : P.grid
+  // With stress the color flushes from the calm beam through amber to red as it rises; without it
+  // (calm intensity) a red alert turns the beam red at once, as it always has.
+  const amberK = smooth(s / 0.45) * 0.7
+  const redK = smooth((s - 0.4) / 0.5) * 0.75
+  const flushed = mix(mix(P.accent, P.amber, amberK), P.red, redK)
+  const beam = s > 0 ? (isCalling && redK < 0.2 ? mix(P.accent, P.amber, 0.8) : flushed) : isAlert ? mix(P.accent, P.red, 0.75) : isCalling ? mix(P.accent, P.amber, 0.8) : P.accent
+  const gridFlush = mix(mix(P.grid, P.amber, amberK * 0.6), P.red, redK * (0.4 + 0.6 * pulse))
+  const grid = s > 0 ? (isCalling && redK < 0.2 ? mix(P.grid, P.amber, 0.3 + 0.5 * pulse) : gridFlush) : isAlert ? mix(P.grid, P.red, 0.3 + 0.5 * pulse) : isCalling ? mix(P.grid, P.amber, 0.3 + 0.5 * pulse) : P.grid
   const live = blips.filter(b => now - b.born <= BLIP_LIFE_MS)
 
   // Sweep trail: a shimmering phosphor wedge behind the beam, densest at its edge.
@@ -112,6 +170,16 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
     dots.plot(cx + Math.cos(sweep - 0.05) * r, cy + Math.sin(sweep - 0.05) * r, 0.75, beam)
   }
 
+  // Trails: from the center out to each young contact, a faint vector line, where stress is up.
+  if (fx.effects.trails && s >= 0.2) {
+    for (const b of live) {
+      const age = now - b.born
+      if (age > TRAIL_MS) continue
+      const fade = 1 - age / TRAIL_MS
+      dots.line(cx, cy, cx + Math.cos(b.angle) * b.radius * R, cy + Math.sin(b.angle) * b.radius * R, 0.1 + 0.25 * fade * s, mix(colorOf(b), beam, 0.3))
+    }
+  }
+
   // Contacts: brightest as the beam passes, while their call runs, and when new.
   const spots: Spot[] = live.map(blip => {
     const age = now - blip.born
@@ -132,19 +200,26 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
     return { x, y, blip, heat }
   })
 
-  // Target lock: brackets snap in around the newest contact.
-  const target = spots[spots.length - 1]
+  // Target lock: brackets snap in around the newest contact, or, for a call held for the person,
+  // close on it from far out and a crosshair runs through it.
+  const held = fx.lock === null ? undefined : spots.find(sp => sp.blip === fx.lock!.blip)
+  const target = held ?? spots[spots.length - 1]
   if (target) {
-    const close = Math.min(1, (now - target.blip.born) / 700)
-    const half = 12 - 6.5 * (1 - Math.pow(1 - close, 3))
-    const arm = 2.5
+    const isHeld = held !== undefined
+    const close = Math.min(1, (now - (isHeld ? fx.lock!.at : target.blip.born)) / (isHeld ? LOCK_CLOSE_MS : 700))
+    const half = (isHeld ? 20 : 12) - (isHeld ? 14 : 6.5) * (1 - Math.pow(1 - close, 3))
+    const arm = isHeld ? 3.5 : 2.5
     const i = close < 1 ? 1 : 0.55 + 0.45 * pulse
-    const c = mix(colorOf(target.blip), P.hi, 0.3)
+    const c = mix(isHeld ? P.red : colorOf(target.blip), P.hi, isHeld ? 0.2 + 0.3 * pulse : 0.3)
     for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
       const x = target.x + sx * half
       const y = target.y + sy * half
       dots.line(x, y, x - sx * arm, y, i, c)
       dots.line(x, y, x, y - sy * arm, i, c)
+    }
+    if (isHeld && close >= 1) {
+      dots.line(target.x, 0, target.x, scopeH, 0.18 + 0.12 * pulse, P.red)
+      dots.line(0, target.y, W, target.y, 0.18 + 0.12 * pulse, P.red)
     }
   }
 
@@ -160,13 +235,14 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
     for (let x = 0; x < W; x++) {
       const t = now - ((W - 1 - x) / (W - 1)) * span
       let v = 0.05 * Math.sin(t / 140) + 0.04 * (dotNoise(Math.floor(t / 90), 7, 0) - 0.5)
-      for (const b of live) {
+      if (fx.isStalled) v = 0.012 * Math.sin(t / 300)
+      else for (const b of live) {
         const dt = (t - b.born) / 700
         if (dt > -3 && dt < 3) v += Math.exp(-dt * dt) * Math.sin(t / 22 + b.angle * 9) * (0.75 + 0.25 * b.radius)
       }
       const y = mid - Math.max(-1, Math.min(1, v)) * amp
       const edge = x / (W - 1)
-      if (prev !== null) dots.line(x - 1, prev, x, y, 0.35 + 0.6 * edge, mix(P.grid, beam, 0.35 + 0.65 * edge))
+      if (prev !== null) dots.line(x - 1, prev, x, y, 0.35 + 0.6 * edge, fx.isStalled ? mix(P.grid, P.red, 0.4 + 0.6 * edge) : mix(P.grid, beam, 0.35 + 0.65 * edge))
       prev = y
     }
     for (let x = 0; x < W; x += 4) dots.plot(x, mid, 0.2, grid)
@@ -175,6 +251,7 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
   const cells = new CellGrid(columns, rows, bg)
   dots.fold(cells, ({ best, color }) => [mix(P.screen, color, P.floor + (1 - P.floor) * best), bg])
   const write = (x: number, y: number, text: string, fg: number) => cells.write(x, y, text, fg, bg)
+  edgeEffects(cells, P, s, fx)
 
   // Tags beside the three newest contacts.
   for (const spot of spots.slice(-3)) {
@@ -195,16 +272,17 @@ export function drawRadar(columns: number, rows: number, now: number, blips: rea
     write(1, 5, count(live.length), P.accent)
     write(1, 7, 'ACTIVE', P.label)
     write(1, 8, count(live.filter(b => b.isLive).length), P.accent)
-    write(1, 10, 'LOCK', P.label)
-    write(1, 11, target?.blip.tag ? target.blip.tag.slice(0, scopeLeft - 1) : '——', target ? mix(colorOf(target.blip), P.hi, 0.2) : P.label)
-    write(1, 13, isAlert ? '▲ ALERT' : isCalling ? 'AWAITING' : 'TRACKING', isAlert ? mix(P.red, P.hi, 0.3 * pulse) : isCalling ? mix(P.amber, P.hi, 0.3 * pulse) : P.label)
+    write(1, 10, held ? 'LOCKED' : 'LOCK', held ? mix(P.red, P.hi, 0.3 * pulse) : P.label)
+    write(1, 11, target?.blip.tag ? target.blip.tag.slice(0, scopeLeft - 1) : '——', target ? mix(held ? P.red : colorOf(target.blip), P.hi, 0.2) : P.label)
+    const isRed = isAlert || redK > 0.5
+    write(1, 13, held ? '⌖ HELD' : isRed ? '▲ ALERT' : isCalling ? 'AWAITING' : s >= 0.25 ? '△ ELEVATED' : 'TRACKING', isRed || held ? mix(P.red, P.hi, 0.3 * pulse) : isCalling || s >= 0.25 ? mix(P.amber, P.hi, 0.3 * pulse) : P.label)
     const lx = columns - 7
     legendOf(live).forEach((kind, n) => {
       write(lx, 1 + n * 2, '⣿', P.tools[kind])
       write(lx + 2, 1 + n * 2, TOOLS[kind].tag, P.label)
     })
   }
-  if (hasStrip) write(1, Math.floor(stripTop / 4), 'SIGNAL', P.label)
+  if (hasStrip) write(1, Math.floor(stripTop / 4), fx.isStalled ? 'FLATLINE' : 'SIGNAL', fx.isStalled ? P.red : P.label)
 
   return cells.words
 }

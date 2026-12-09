@@ -31,6 +31,9 @@ const FILES: readonly Signature[] = [
   [/(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|Gemfile\.lock|go\.sum)$/, 'LOCKFILE EDIT', NOTICE_STEP],
 ]
 
+/** How many built-in signatures the matrix holds (commands and files). */
+export const SIGNATURE_COUNT = COMMANDS.length + FILES.length
+
 // A connector call that sends something on someone's behalf: a message, a post, a reply.
 const OUTBOUND = /(^|_)(send|post|reply|forward|publish|schedule)(_|$)/i
 

@@ -12,7 +12,16 @@ export type LogLine = {
 }
 
 /** One call the totals can list: when, which tool, what it touched, and why it failed. */
-export type Mark = { at: number; tool: string; detail: string; reason?: string; /** How long the call ran, in ms (kept on the slowest list only). */ ms?: number }
+export type Mark = {
+  at: number
+  tool: string
+  detail: string
+  reason?: string
+  /** How long the call ran, in ms (kept on the slowest list only). */
+  ms?: number
+  /** About how many tokens the call's output took in the context (kept on the context hogs and the saved calls only). */
+  tokens?: number
+}
 
 export type Stats = {
   ops: number
@@ -40,13 +49,17 @@ export type Stats = {
   tests?: { runs: number; passed: number; recent: { at: number; ok: boolean; cmd: string }[] }
   /** Each change of the threat level, oldest first, for the replay (absent until it first changed, from 0.12.0). */
   trail?: { at: number; level: number }[]
+  /** What the saver stopped: calls that repeated one already answered, loop and budget pauses, and the tokens the repeats would have taken (absent until it first acted, from 0.13.0). */
+  saved?: { calls: number; tokens: number; pauses: number; holds: number; recent: Mark[] }
+  /** The calls whose output took most room in the context, biggest first (absent until one was big, from 0.13.0). */
+  hogs?: Mark[]
   /** When the session began (absent in stats from before 0.7.1). */
   startedAt?: number
   turnStartedAt: number | null
 }
 
 /** Which total the pane lists under the totals row. */
-export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | 'costly' | 'spend' | null
+export type Inspect = 'edits' | 'files' | 'errors' | 'slow' | 'costly' | 'spend' | 'hogs' | 'saved' | null
 
 export type Reserves = {
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]
@@ -65,6 +78,32 @@ export type TurnRecord = {
   calls: { s: number; e: number; k: string; f: boolean; a?: number }[]
 }
 
+/** The pane's tabs. */
+export type Tab = 'live' | 'session' | 'history' | 'guard' | 'settings'
+
+/** One notice kept for the pane: an urgent one, a notice, or a quiet one that was not toasted. */
+export type NoticeRecord = { at: number; tier: 'urgent' | 'notice' | 'quiet'; text: string }
+
+/** The call held for the person: what it is, and why it is held. */
+export type LockRecord = { tool: string; detail: string; reason: string; at: number }
+
+/** One session kept in the history, as the History tab lists it. */
+export type SessionRow = {
+  id: string
+  at: number
+  ms: number
+  turns: number
+  ops: number
+  edits: number
+  files: number
+  errors: number
+  peak: number
+  usd: number | null
+  longest?: { tool: string; ms: number }
+  a?: number
+  d?: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'sonar-dock': {
@@ -81,6 +120,24 @@ declare module 'claude-code' {
       inspect: Inspect
       /** The replay's cursor, a line of the log; null when the pane shows the live log. */
       replay: number | null
+      /** The tab the pane shows. */
+      tab: Tab
+      /** Counts up when a setting changes, so what reads it draws again. */
+      rev: number
+      /** The stress and flash the pane was last drawn at (see domain/stress), so it draws again as it changes. */
+      fx: number
+      /** The latest notices, urgent or not. */
+      inbox: NoticeRecord[]
+      /** Whether the welcome tour is showing. */
+      tour: boolean
+      /** What each boot line found, in order. */
+      bootNotes: string[]
+      /** The call held for the person, while there is one. */
+      lock: LockRecord | null
+      /** The sessions kept, newest first, with this one. */
+      sessions: SessionRow[]
+      /** Counts up each time the mission report is asked for, so it counts up again. */
+      missionRev: number
     }
   }
 }

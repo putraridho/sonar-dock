@@ -24,6 +24,15 @@ export const INITIAL: { readonly [K in keyof State]: State[K] } = {
   reserves: EMPTY_RESERVES,
   inspect: null,
   replay: null,
+  tab: 'live',
+  rev: 0,
+  fx: 0,
+  inbox: [],
+  tour: false,
+  bootNotes: [],
+  lock: null,
+  sessions: [],
+  missionRev: 0,
 }
 
 /** How many entries the activity log and the turn records keep. */

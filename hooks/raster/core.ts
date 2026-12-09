@@ -1,7 +1,7 @@
 // The AI core above the prompt: an oscilloscope trace whose shape and color say what Claude is
 // doing, scrolling right to left. Each sample keeps the state it was drawn in as it scrolls.
 
-import { smooth } from '../lib/math'
+import { clamp01, smooth } from '../lib/math'
 import { THEMES, mix, toolColor } from '../theme/palette'
 import type { Mode } from '../theme/palette'
 import { CellGrid } from './cells'
@@ -55,14 +55,18 @@ export function drawCore(
   label: string,
   note: string,
   history: readonly CoreSpan[] = [],
+  stress = 0,
 ): Uint32Array {
   const P = THEMES[mode]
-  const colorOf = (a: Activity, k: string) => (a === 'tool' ? toolColor(P, k) : a === 'idle' ? P.accent : a === 'waiting' ? P.amber : P.claude)
+  const heat = clamp01(stress)
+  // Worked up, the trace flushes toward red and swings wider.
+  const baseColor = (a: Activity, k: string) => (a === 'tool' ? toolColor(P, k) : a === 'idle' ? P.accent : a === 'waiting' ? P.amber : P.claude)
+  const colorOf = (a: Activity, k: string) => (heat > 0 && a !== 'waiting' ? mix(baseColor(a, k), P.red, 0.6 * heat) : baseColor(a, k))
   const room = Math.max(8, columns - Math.max(label.length, note.length) - 3)
   const dots = new DotCanvas(room, CORE_ROWS)
   const W = dots.width
   const mid = (dots.height - 1) / 2
-  const amp = dots.height / 2 - 0.6
+  const amp = Math.min(dots.height / 2 - 0.3, (dots.height / 2 - 0.6) * (1 + 0.25 * heat))
   for (let x = 0; x < W; x += 4) dots.plot(x, mid, 0.18) // the zero line, faint
 
   const spans: readonly CoreSpan[] = history.length > 0 ? history : [{ at: -Infinity, activity, kind }]

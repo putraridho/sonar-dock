@@ -49,6 +49,8 @@ export function promptLine(text: string): string {
 export const PROMPT_KIND = 'prompt'
 /** The kind of the line that marks the conversation being compacted. */
 export const COMPACT_KIND = 'compact'
+/** The kind of the line that marks a repeat the saver stopped. */
+export const SAVED_KIND = 'saved'
 
 // Whether the person sent a prompt themselves: typed at the terminal, or through Remote Control.
 // Task notifications, subagent reports, scheduled prompts and peers' messages arrive as prompts too.
@@ -65,9 +67,15 @@ export function isRepeatPrompt(lines: readonly { kind?: string; detail: string; 
   return last !== undefined && last.detail === text && at - last.at < REPEAT_WINDOW_MS
 }
 
-// A log line that records a tool call, not a prompt or the rule drawn at a compaction.
+// A log line that records a tool call, not a prompt or a rule (a compaction, a stopped repeat).
 export function isCall(line: { kind?: string }): boolean {
-  return line.kind !== PROMPT_KIND && line.kind !== COMPACT_KIND
+  return line.kind !== PROMPT_KIND && !isMarker(line)
+}
+
+// A log line that is a dim rule across the feed: where the conversation was compacted, or the saver
+// stopped a repeat. It is not a call and not counted as one.
+export function isMarker(line: { kind?: string }): boolean {
+  return line.kind === COMPACT_KIND || line.kind === SAVED_KIND
 }
 
 // A log line that is the rule drawn where the conversation was compacted.
@@ -78,6 +86,11 @@ export function isCompaction(line: { kind?: string }): boolean {
 // The log line for a compaction: a marker, not a call.
 export function compactionLine(at: number): { id: string; at: number; tool: string; detail: string; state: 'ok'; kind: string } {
   return { id: `compact:${at}`, at, tool: 'SYS', detail: 'context compacted', state: 'ok', kind: COMPACT_KIND }
+}
+
+// The log line for a repeat the saver stopped: a marker, not a call.
+export function stoppedLine(at: number, words: string, n: number): { id: string; at: number; tool: string; detail: string; state: 'ok'; kind: string } {
+  return { id: `saved:${at}:${n}`, at, tool: 'SYS', detail: words, state: 'ok', kind: SAVED_KIND }
 }
 
 // "── context compacted ────": a dim rule with its words, `width` wide (the words alone if narrower).

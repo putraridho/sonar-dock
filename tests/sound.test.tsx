@@ -20,7 +20,7 @@ describe('sonar sounds, the rules', () => {
   })
 
   test('each sound has its own clip under sounds/', async () => {
-    expect(SOUND_ASSETS).toEqual({ ping: 'sounds/ping.wav', klaxon: 'sounds/klaxon.wav', chirp: 'sounds/chirp.wav' })
+    expect(SOUND_ASSETS).toEqual({ ping: 'sounds/ping.wav', klaxon: 'sounds/klaxon.wav', chirp: 'sounds/chirp.wav', rise: 'sounds/rise.wav', lock: 'sounds/lock.wav', hum: 'sounds/hum.wav' })
   })
 
   test('holds a sound back inside the gap, but lets a klaxon over any other', async () => {

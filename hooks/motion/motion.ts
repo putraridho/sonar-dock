@@ -11,10 +11,12 @@ export class Motion {
   private readonly settled = new Set<string>()
   private readonly shown = new Map<string, number>()
   private isDirty = false
+  /** Reduced motion: every entrance is already complete, every value is where it is going. */
+  isReduced = false
 
   // 0 → 1 over `ms` from the first time `id` was drawn; rows already on screen at load stay still.
   entrance(id: string, ms: number): number {
-    if (this.settled.has(id)) return 1
+    if (this.isReduced || this.settled.has(id)) return 1
     const t = Date.now()
     let born = this.bornAt.get(id)
     if (born === undefined) {
@@ -38,6 +40,10 @@ export class Motion {
 
   // A value that glides toward its target instead of jumping.
   glide(name: string, target: number): number {
+    if (this.isReduced) {
+      this.shown.set(name, target)
+      return target
+    }
     const was = this.shown.get(name) ?? 0
     const next = Math.abs(target - was) < 0.4 ? target : was + (target - was) * 0.22
     this.shown.set(name, next)
